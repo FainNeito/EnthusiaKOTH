@@ -31,7 +31,10 @@ object LeaderboardArt {
 
     private val art = Style.style().font(FONT).color(NamedTextColor.WHITE).build()
 
+    // Art draws without the text drop shadow: the shadow lands 1 px right of and below each glyph, where on a button it
+    // covers the outline, hiding the right and bottom of the white hover outline.
     private fun glyph(char: Char): Component = Component.text(char.toString(), art)
+        .shadowColor(net.kyori.adventure.text.format.ShadowColor.none())
 
     /** A cursor move of [pixels] (negative moves left) written with the font's power-of-two spaces. */
     fun shift(pixels: Int): Component {
