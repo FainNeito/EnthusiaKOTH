@@ -96,7 +96,7 @@ class LeaderboardDialog(
         if (themed) lines[0] = Component.text().append(LeaderboardArt.background(panelHeight(lines.size, buttonRows)))
             .append(Component.newline()).append(lines[0]).build()
         // Lines are measured before their cursor moves are applied, so each needs room for the art and the text.
-        return lines.map { DialogBody.plainMessage(it, BANNER_WIDTH) }
+        return lines.map { DialogBody.plainMessage(it, LINE_WIDTH) }
     }
 
     /**
@@ -107,7 +107,8 @@ class LeaderboardDialog(
         val firstBody = 2 * 9 + 4 // the blank row and the heading, then the bottom padding
         val otherBodies = (lineCount - 1) * (10 + 9 + 8)
         val grid = buttonRows * BUTTON_HEIGHT + (buttonRows - 1) * BUTTON_SPACING
-        return firstBody + otherBodies + GAP_TO_BUTTONS + grid + PANEL_MARGIN
+        // The dialog clips anything below its last button, so the panel ends exactly there.
+        return firstBody + otherBodies + GAP_TO_BUTTONS + grid
     }
 
     private fun rank(rank: Int, themed: Boolean): Component = if (themed) LeaderboardArt.rank(rank)
@@ -167,12 +168,13 @@ class LeaderboardDialog(
     private companion object {
         const val WIDTH = 120
         const val ROW_WIDTH = 244
-        const val BANNER_WIDTH = 520
+        // Wide enough for the widest art (the 257 px panel) and no wider: a box wider than the screen at a large GUI
+        // scale pushes the whole dialog off centre.
+        const val LINE_WIDTH = 260
         // Measured on BUILD: from the end of the last body to the first row of buttons, and the button grid itself.
-        const val GAP_TO_BUTTONS = 26
+        const val GAP_TO_BUTTONS = 8
         const val BUTTON_HEIGHT = 20
         const val BUTTON_SPACING = 2
-        const val PANEL_MARGIN = 6
         val PERIODS = listOf("daily", "weekly", "season", "lifetime")
         val ONE_USE: ClickCallback.Options = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(10)).build()
     }

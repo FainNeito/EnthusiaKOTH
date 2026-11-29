@@ -105,26 +105,24 @@ object LeaderboardArt {
     }
 
     const val PANEL_ADVANCE = 257
-    private const val STRIP = 9
-    const val MAX_STRIPS = 64
+    private const val STRIP_STEP = 9
+    private const val STRIP_HEIGHT = 10
+    /** The deepest the pack draws the panel's bottom edge, so the tallest panel the dialog can have. */
+    const val MAX_PANEL_HEIGHT = 609
 
     /**
-     * The panel behind the whole dialog, [height] px tall from the top of the row it is drawn on: a column of strips
-     * 9 px apart (each 10 px tall, so they overlap and never leave a seam), the first with the panel's top edge and
-     * the last with its bottom edge. Every strip sits on or below its row, so the row keeps its normal height, and
-     * the column takes no width, so the row stays centred.
+     * The panel behind the whole dialog, [height] px tall from the top of the row it is drawn on: the top strip, then
+     * middle strips 9 px apart (each 10 px tall, so they overlap and never leave a seam), then the bottom strip placed
+     * to the pixel so the panel ends exactly at [height]. Every strip sits on or below its row, so the row keeps its
+     * normal height, and the column takes no width, so the row stays centred.
      */
     fun background(height: Int): Component {
-        val count = ((height + STRIP - 1) / STRIP).coerceIn(2, MAX_STRIPS)
+        val bottom = height.coerceIn(2 * STRIP_HEIGHT, MAX_PANEL_HEIGHT) - STRIP_HEIGHT
+        // Middle strips reach the bottom strip without running past it.
+        val middles = (bottom - STRIP_HEIGHT + STRIP_STEP - 1) / STRIP_STEP
         val column = Component.text().append(shift(-(PANEL_ADVANCE / 2)))
-        for (index in 0 until count) {
-            val code = when (index) {
-                0 -> 0xE100
-                count - 1 -> 0xE300 + index
-                else -> 0xE200 + index
-            }
-            column.append(glyph(code.toChar())).append(shift(-PANEL_ADVANCE))
-        }
+        val codes = listOf(0xE100) + (1..middles).map { 0xE200 + it } + (0xE400 + bottom)
+        codes.forEach { code -> column.append(glyph(code.toChar())).append(shift(-PANEL_ADVANCE)) }
         return column.append(shift(PANEL_ADVANCE / 2)).build()
     }
 

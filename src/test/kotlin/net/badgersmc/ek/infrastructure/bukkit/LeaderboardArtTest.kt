@@ -42,17 +42,17 @@ class LeaderboardArtTest {
     }
 
     private fun strips(component: Component): List<Int> {
-        val own = (component as? TextComponent)?.content().orEmpty().map { it.code }.filter { it in 0xE100..0xE3FF }
+        val own = (component as? TextComponent)?.content().orEmpty().map { it.code }.filter { it in 0xE100..0xE6FF }
         return own + component.children().flatMap(::strips)
     }
 
     @Test fun `background is a column of strips that takes no width`() {
         val column = LeaderboardArt.background(100)
-        // 100 px needs 12 strips 9 px apart: the top edge, ten middles at their own depths, then the bottom edge.
-        assertEquals(listOf(0xE100) + (1..10).map { 0xE200 + it } + 0xE30B, strips(column))
+        // 100 px: the top strip, middles 9 px apart down to the bottom strip, and the bottom strip at exactly 90 px.
+        assertEquals(listOf(0xE100) + (1..9).map { 0xE200 + it } + (0xE400 + 90), strips(column))
         // Each strip's advance is undone, so only the moves remain: one panel width back per strip.
-        assertEquals(-12 * LeaderboardArt.PANEL_ADVANCE, spaces(column))
-        assertEquals(LeaderboardArt.MAX_STRIPS, strips(LeaderboardArt.background(10_000)).size)
+        assertEquals(-11 * LeaderboardArt.PANEL_ADVANCE, spaces(column))
+        assertEquals(0xE400 + LeaderboardArt.MAX_PANEL_HEIGHT - 10, strips(LeaderboardArt.background(10_000)).last())
     }
 
     @Test fun `default font widths`() {
