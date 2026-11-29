@@ -36,8 +36,18 @@ class LeaderboardArtTest {
     @Test fun `rows and buttons end exactly after their art`() {
         // The left and right content plus every cursor move net out, so only the bar's own advance remains.
         assertEquals(-(12 + 6), spaces(LeaderboardArt.row(Component.text("ab"), 12, Component.text("c"), 6, viewer = false)))
-        assertEquals(-TextWidth.of("Previous"), spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
-        assertEquals(-TextWidth.of("Close"), spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
+        // Buttons drop the glyph's 1 px gap too, so the label is exactly as wide as the art and centres 1 px inside.
+        assertEquals(-TextWidth.of("Previous") - 1, spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
+        assertEquals(-TextWidth.of("Close") - 1, spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
+    }
+
+    @Test fun `panel slices take no width`() {
+        // The moves undo exactly the slice's own advance, so the line keeps only its content's width.
+        LeaderboardArt.Slice.entries.forEach { slice ->
+            assertEquals(-LeaderboardArt.PANEL_ADVANCE, spaces(LeaderboardArt.onPanel(Component.text("ab"), 12, slice)), "slice $slice")
+        }
+        assertEquals(LeaderboardArt.Slice.BOTTOM_3_ROWS, LeaderboardArt.bottom(3))
+        assertEquals(LeaderboardArt.Slice.BOTTOM_4_ROWS, LeaderboardArt.bottom(4))
     }
 
     @Test fun `default font widths`() {

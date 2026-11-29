@@ -77,8 +77,8 @@ object LeaderboardArt {
     private const val BUTTON_SELECTED = ''
     private const val BUTTON_DISABLED = ''
     private const val BUTTON_WIDE = ''
-    const val BUTTON_ADVANCE = 116
-    const val BUTTON_WIDE_ADVANCE = 240
+    const val BUTTON_ADVANCE = 119
+    const val BUTTON_WIDE_ADVANCE = 243
 
     /** A button label drawn on button art that fills the dialog button's label area. */
     fun button(label: String, look: Button, wide: Boolean = false): Component {
@@ -97,21 +97,31 @@ object LeaderboardArt {
         val text = Component.text(label, color).let {
             if (look == Button.SELECTED) it.shadowColor(net.kyori.adventure.text.format.ShadowColor.none()) else it
         }
-        return over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label))
+        // The label takes exactly the art's width (its advance less the 1 px glyph gap), so the client centres the art
+        // 1 px inside the button and it covers everything but the button's outline, like the LumaGuilds buttons.
+        return Component.text().append(over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label)))
+            .append(shift(-1)).build()
     }
 
-    private const val PANEL = ''
+    /**
+     * Where a line sits on the background panel: the heading carries the top, the last line a bottom slice that
+     * reaches behind three or four rows of buttons, and every line between a middle slice.
+     */
+    enum class Slice(val char: Char) { TOP(''), MIDDLE(''), BOTTOM_3_ROWS(''), BOTTOM_4_ROWS('') }
     const val PANEL_ADVANCE = 257
 
+    /** The bottom slice for a button grid of [rows] rows. */
+    fun bottom(rows: Int): Slice = if (rows <= 3) Slice.BOTTOM_3_ROWS else Slice.BOTTOM_4_ROWS
+
     /**
-     * The button panel on a line of its own, which must be the body's last line. The art draws below the line
-     * (negative ascent), so it lands behind the buttons, which the client draws on top. The line takes no width and
-     * the panel is centred on it. Kept off the text lines so no line needs a box wider than the screen: an oversized
-     * box pushes the whole dialog off centre.
+     * [content] on its slice of the background panel. Each slice runs from just above its line to the next, so the
+     * slices meet into one panel behind the whole dialog; the buttons draw on top of the bottom slice. The slice is
+     * centred under [content] and its cursor moves cancel out, so the line still centres on [content] alone.
      */
-    fun panel(): Component {
-        val before = -(PANEL_ADVANCE / 2)
-        return Component.text().append(shift(before)).append(glyph(PANEL)).append(shift(-PANEL_ADVANCE - before)).build()
+    fun onPanel(content: Component, contentWidth: Int, slice: Slice): Component {
+        val before = (contentWidth - PANEL_ADVANCE) / 2
+        return Component.text().append(shift(before)).append(glyph(slice.char)).append(shift(-PANEL_ADVANCE - before))
+            .append(content).build()
     }
 
     /** Width of an inline player head object: an 8 px face and the 1 px gap after it. */

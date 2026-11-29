@@ -63,15 +63,16 @@ class LeaderboardDialog(
         val current = view.copy(period = period, page = board.page)
         val themed = art()
         val close = if (themed) LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true) else MenuStyle.text("Close")
+        val buttons = buttons(current, board, available, themed)
         player.showDialog(Dialog.create { factory ->
             factory.empty()
                 .base(DialogBase.builder(MenuStyle.title("KOTH Leaderboard"))
                     .canCloseWithEscape(true)
                     .pause(false)
                     .afterAction(DialogBase.DialogAfterAction.NONE)
-                    .body(body(current, board, themed))
+                    .body(body(current, board, themed, buttonRows = (buttons.size + 1) / 2))
                     .build())
-                .type(DialogType.multiAction(buttons(current, board, available, themed))
+                .type(DialogType.multiAction(buttons)
                     .columns(2)
                     .exitAction(ActionButton.builder(close).width(WIDTH * 2 + 4)
                         .action(DialogAction.customClick({ _, audience -> audience.closeDialog() }, ONE_USE)).build())
@@ -80,20 +81,28 @@ class LeaderboardDialog(
     }
 
     /** Heading, one row per rank with its head or banner, then the viewer's own rank, like enthusia.info/leaderboards. */
-    private fun body(view: View, board: LeaderboardPage, themed: Boolean): List<DialogBody> {
+    private fun body(view: View, board: LeaderboardPage, themed: Boolean, buttonRows: Int): List<DialogBody> {
         val heading = Component.text("${title(view.period)}  ", MenuStyle.GOLD)
             .append(Component.text("${view.side.label}  ", MenuStyle.CREAM))
             .append(Component.text("Page ${board.page} of ${board.pages}", if (themed) MenuStyle.CREAM else MenuStyle.MUTED))
-        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) else heading)
-        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED)
-        board.rows.forEach { row -> lines += line(row, themed) }
-        if (themed) lines += LeaderboardArt.divider()
-        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) }
-            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED)
-        // The button panel goes on its own last line so it hangs behind the buttons.
-        if (themed) lines += LeaderboardArt.panel()
+        // Each line with the width it draws at, so its slice of the background panel can be centred under it.
+        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) to LeaderboardArt.BANNER_ADVANCE else heading to 0)
+        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED).let { it to TextWidth.of(it) }
+        board.rows.forEach { row -> lines += line(row, themed) to LeaderboardArt.ROW_ADVANCE }
+        if (themed) lines += LeaderboardArt.divider() to LeaderboardArt.DIVIDER_ADVANCE
+        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) to LeaderboardArt.ROW_ADVANCE }
+            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED).let { it to TextWidth.of(it) }
         // Lines are measured before their cursor moves are applied, so each needs room for the art and the text.
-        return lines.map { DialogBody.plainMessage(it, BANNER_WIDTH) }
+        if (!themed) return lines.map { (content, _) -> DialogBody.plainMessage(content, BANNER_WIDTH) }
+        // The panel behind the whole dialog: the heading carries its top, the last line its bottom behind the buttons.
+        return lines.mapIndexed { index, (content, width) ->
+            val slice = when (index) {
+                0 -> LeaderboardArt.Slice.TOP
+                lines.lastIndex -> LeaderboardArt.bottom(buttonRows)
+                else -> LeaderboardArt.Slice.MIDDLE
+            }
+            DialogBody.plainMessage(LeaderboardArt.onPanel(content, width, slice), BANNER_WIDTH)
+        }
     }
 
     private fun rank(rank: Int, themed: Boolean): Component = if (themed) LeaderboardArt.rank(rank)
