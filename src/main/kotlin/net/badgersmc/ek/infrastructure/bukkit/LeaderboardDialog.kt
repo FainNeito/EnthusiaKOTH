@@ -84,21 +84,16 @@ class LeaderboardDialog(
         val heading = Component.text("${title(view.period)}  ", MenuStyle.GOLD)
             .append(Component.text("${view.side.label}  ", MenuStyle.CREAM))
             .append(Component.text("Page ${board.page} of ${board.pages}", if (themed) MenuStyle.CREAM else MenuStyle.MUTED))
-        // The banner line is measured before its cursor moves are applied, so it needs room for the art and the text.
-        // Each line with the width it draws at, so the last one can carry the button panel centred under it.
-        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) to LeaderboardArt.BANNER_ADVANCE else heading to 0)
-        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED).let { it to TextWidth.of(it) }
-        board.rows.forEach { row -> lines += line(row, themed) to LeaderboardArt.ROW_ADVANCE }
-        if (themed) lines += LeaderboardArt.divider() to LeaderboardArt.DIVIDER_ADVANCE
-        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) to LeaderboardArt.ROW_ADVANCE }
-            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED).let { it to TextWidth.of(it) }
-        if (themed) lines[lines.lastIndex] = lines.last().let { (content, width) -> LeaderboardArt.withPanel(content, width) to width }
+        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) else heading)
+        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED)
+        board.rows.forEach { row -> lines += line(row, themed) }
+        if (themed) lines += LeaderboardArt.divider()
+        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) }
+            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED)
+        // The button panel goes on its own last line so it hangs behind the buttons.
+        if (themed) lines += LeaderboardArt.panel()
         // Lines are measured before their cursor moves are applied, so each needs room for the art and the text.
-        // The panel line is the widest (panel plus content), so it gets the largest box the client allows; if it
-        // wrapped, the extra lines would push the buttons down past the bottom of the panel.
-        return lines.mapIndexed { index, (content, _) ->
-            DialogBody.plainMessage(content, if (themed && index == lines.lastIndex) PANEL_LINE_WIDTH else BANNER_WIDTH)
-        }
+        return lines.map { DialogBody.plainMessage(it, BANNER_WIDTH) }
     }
 
     private fun rank(rank: Int, themed: Boolean): Component = if (themed) LeaderboardArt.rank(rank)
@@ -159,7 +154,6 @@ class LeaderboardDialog(
         const val WIDTH = 120
         const val ROW_WIDTH = 244
         const val BANNER_WIDTH = 520
-        const val PANEL_LINE_WIDTH = 1024
         val PERIODS = listOf("daily", "weekly", "season", "lifetime")
         val ONE_USE: ClickCallback.Options = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(10)).build()
     }

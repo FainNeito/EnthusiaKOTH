@@ -104,13 +104,14 @@ object LeaderboardArt {
     const val PANEL_ADVANCE = 257
 
     /**
-     * [content] with the button panel hung below it. The panel art draws under its line (negative ascent), so on the
-     * body's last line it lands behind the buttons, which the client draws on top. It is centred under [content] and
-     * takes no width, so the line still centres on [content] alone.
+     * The button panel on a line of its own, which must be the body's last line. The art draws below the line
+     * (negative ascent), so it lands behind the buttons, which the client draws on top. The line takes no width and
+     * the panel is centred on it. Kept off the text lines so no line needs a box wider than the screen: an oversized
+     * box pushes the whole dialog off centre.
      */
-    fun withPanel(content: Component, contentWidth: Int): Component {
-        val before = (contentWidth - PANEL_ADVANCE) / 2
-        return Component.text().append(shift(before)).append(glyph(PANEL)).append(shift(-PANEL_ADVANCE - before)).append(content).build()
+    fun panel(): Component {
+        val before = -(PANEL_ADVANCE / 2)
+        return Component.text().append(shift(before)).append(glyph(PANEL)).append(shift(-PANEL_ADVANCE - before)).build()
     }
 
     /** Width of an inline player head object: an 8 px face and the 1 px gap after it. */
