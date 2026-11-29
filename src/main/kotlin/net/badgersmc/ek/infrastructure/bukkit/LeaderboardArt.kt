@@ -97,31 +97,35 @@ object LeaderboardArt {
         val text = Component.text(label, color).let {
             if (look == Button.SELECTED) it.shadowColor(net.kyori.adventure.text.format.ShadowColor.none()) else it
         }
-        // The label takes exactly the art's width (its advance less the 1 px glyph gap), so the client centres the art
-        // 1 px inside the button and it covers everything but the button's outline, like the LumaGuilds buttons.
-        return Component.text().append(over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label)))
-            .append(shift(-1)).build()
+        // The label measures 4 px less than the button, the most the client shows without scrolling it side to side.
+        // The art starts 1 px before the label and runs 1 px past it, so it covers all but the button's outline.
+        return Component.text().append(shift(-1))
+            .append(over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label)))
+            .append(shift(-2)).build()
     }
 
-    /**
-     * Where a line sits on the background panel: the heading carries the top, the last line a bottom slice that
-     * reaches behind three or four rows of buttons, and every line between a middle slice.
-     */
-    enum class Slice(val char: Char) { TOP(''), MIDDLE(''), BOTTOM_3_ROWS(''), BOTTOM_4_ROWS('') }
     const val PANEL_ADVANCE = 257
-
-    /** The bottom slice for a button grid of [rows] rows. */
-    fun bottom(rows: Int): Slice = if (rows <= 3) Slice.BOTTOM_3_ROWS else Slice.BOTTOM_4_ROWS
+    private const val STRIP = 9
+    const val MAX_STRIPS = 64
 
     /**
-     * [content] on its slice of the background panel. Each slice runs from just above its line to the next, so the
-     * slices meet into one panel behind the whole dialog; the buttons draw on top of the bottom slice. The slice is
-     * centred under [content] and its cursor moves cancel out, so the line still centres on [content] alone.
+     * The panel behind the whole dialog, [height] px tall from the top of the row it is drawn on: a column of strips
+     * 9 px apart (each 10 px tall, so they overlap and never leave a seam), the first with the panel's top edge and
+     * the last with its bottom edge. Every strip sits on or below its row, so the row keeps its normal height, and
+     * the column takes no width, so the row stays centred.
      */
-    fun onPanel(content: Component, contentWidth: Int, slice: Slice): Component {
-        val before = (contentWidth - PANEL_ADVANCE) / 2
-        return Component.text().append(shift(before)).append(glyph(slice.char)).append(shift(-PANEL_ADVANCE - before))
-            .append(content).build()
+    fun background(height: Int): Component {
+        val count = ((height + STRIP - 1) / STRIP).coerceIn(2, MAX_STRIPS)
+        val column = Component.text().append(shift(-(PANEL_ADVANCE / 2)))
+        for (index in 0 until count) {
+            val code = when (index) {
+                0 -> 0xE100
+                count - 1 -> 0xE300 + index
+                else -> 0xE200 + index
+            }
+            column.append(glyph(code.toChar())).append(shift(-PANEL_ADVANCE))
+        }
+        return column.append(shift(PANEL_ADVANCE / 2)).build()
     }
 
     /** Width of an inline player head object: an 8 px face and the 1 px gap after it. */

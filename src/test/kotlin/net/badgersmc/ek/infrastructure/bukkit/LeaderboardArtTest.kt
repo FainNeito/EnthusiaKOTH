@@ -36,18 +36,23 @@ class LeaderboardArtTest {
     @Test fun `rows and buttons end exactly after their art`() {
         // The left and right content plus every cursor move net out, so only the bar's own advance remains.
         assertEquals(-(12 + 6), spaces(LeaderboardArt.row(Component.text("ab"), 12, Component.text("c"), 6, viewer = false)))
-        // Buttons drop the glyph's 1 px gap too, so the label is exactly as wide as the art and centres 1 px inside.
-        assertEquals(-TextWidth.of("Previous") - 1, spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
-        assertEquals(-TextWidth.of("Close") - 1, spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
+        // Labels are 3 px narrower than the art's advance: 4 px inside the button, so the client never scrolls them.
+        assertEquals(-TextWidth.of("Previous") - 3, spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
+        assertEquals(-TextWidth.of("Close") - 3, spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
     }
 
-    @Test fun `panel slices take no width`() {
-        // The moves undo exactly the slice's own advance, so the line keeps only its content's width.
-        LeaderboardArt.Slice.entries.forEach { slice ->
-            assertEquals(-LeaderboardArt.PANEL_ADVANCE, spaces(LeaderboardArt.onPanel(Component.text("ab"), 12, slice)), "slice $slice")
-        }
-        assertEquals(LeaderboardArt.Slice.BOTTOM_3_ROWS, LeaderboardArt.bottom(3))
-        assertEquals(LeaderboardArt.Slice.BOTTOM_4_ROWS, LeaderboardArt.bottom(4))
+    private fun strips(component: Component): List<Int> {
+        val own = (component as? TextComponent)?.content().orEmpty().map { it.code }.filter { it in 0xE100..0xE3FF }
+        return own + component.children().flatMap(::strips)
+    }
+
+    @Test fun `background is a column of strips that takes no width`() {
+        val column = LeaderboardArt.background(100)
+        // 100 px needs 12 strips 9 px apart: the top edge, ten middles at their own depths, then the bottom edge.
+        assertEquals(listOf(0xE100) + (1..10).map { 0xE200 + it } + 0xE30B, strips(column))
+        // Each strip's advance is undone, so only the moves remain: one panel width back per strip.
+        assertEquals(-12 * LeaderboardArt.PANEL_ADVANCE, spaces(column))
+        assertEquals(LeaderboardArt.MAX_STRIPS, strips(LeaderboardArt.background(10_000)).size)
     }
 
     @Test fun `default font widths`() {
