@@ -31,7 +31,10 @@ object LeaderboardArt {
 
     private val art = Style.style().font(FONT).color(NamedTextColor.WHITE).build()
 
+    // Art draws without the text drop shadow: the shadow lands 1 px right of and below each glyph, where on a button it
+    // covers the outline, hiding the right and bottom of the white hover outline.
     private fun glyph(char: Char): Component = Component.text(char.toString(), art)
+        .shadowColor(net.kyori.adventure.text.format.ShadowColor.none())
 
     /** A cursor move of [pixels] (negative moves left) written with the font's power-of-two spaces. */
     fun shift(pixels: Int): Component {
@@ -77,8 +80,8 @@ object LeaderboardArt {
     private const val BUTTON_SELECTED = ''
     private const val BUTTON_DISABLED = ''
     private const val BUTTON_WIDE = ''
-    const val BUTTON_ADVANCE = 116
-    const val BUTTON_WIDE_ADVANCE = 240
+    const val BUTTON_ADVANCE = 119
+    const val BUTTON_WIDE_ADVANCE = 243
 
     /** A button label drawn on button art that fills the dialog button's label area. */
     fun button(label: String, look: Button, wide: Boolean = false): Component {
@@ -97,20 +100,33 @@ object LeaderboardArt {
         val text = Component.text(label, color).let {
             if (look == Button.SELECTED) it.shadowColor(net.kyori.adventure.text.format.ShadowColor.none()) else it
         }
-        return over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label))
+        // The label measures 4 px less than the button, the most the client shows without scrolling it side to side.
+        // The art starts 1 px before the label and runs 1 px past it, so it covers all but the button's outline.
+        return Component.text().append(shift(-1))
+            .append(over(glyph, if (wide) BUTTON_WIDE_ADVANCE else BUTTON_ADVANCE, text, TextWidth.of(label)))
+            .append(shift(-2)).build()
     }
 
-    private const val PANEL = ''
     const val PANEL_ADVANCE = 257
+    private const val STRIP_STEP = 9
+    private const val STRIP_HEIGHT = 10
+    /** The deepest the pack draws the panel's bottom edge, so the tallest panel the dialog can have. */
+    const val MAX_PANEL_HEIGHT = 609
 
     /**
-     * [content] with the button panel hung below it. The panel art draws under its line (negative ascent), so on the
-     * body's last line it lands behind the buttons, which the client draws on top. It is centred under [content] and
-     * takes no width, so the line still centres on [content] alone.
+     * The panel behind the whole dialog, [height] px tall from the top of the row it is drawn on: the top strip, then
+     * middle strips 9 px apart (each 10 px tall, so they overlap and never leave a seam), then the bottom strip placed
+     * to the pixel so the panel ends exactly at [height]. Every strip sits on or below its row, so the row keeps its
+     * normal height, and the column takes no width, so the row stays centred.
      */
-    fun withPanel(content: Component, contentWidth: Int): Component {
-        val before = (contentWidth - PANEL_ADVANCE) / 2
-        return Component.text().append(shift(before)).append(glyph(PANEL)).append(shift(-PANEL_ADVANCE - before)).append(content).build()
+    fun background(height: Int): Component {
+        val bottom = height.coerceIn(2 * STRIP_HEIGHT, MAX_PANEL_HEIGHT) - STRIP_HEIGHT
+        // Middle strips reach the bottom strip without running past it.
+        val middles = (bottom - STRIP_HEIGHT + STRIP_STEP - 1) / STRIP_STEP
+        val column = Component.text().append(shift(-(PANEL_ADVANCE / 2)))
+        val codes = listOf(0xE100) + (1..middles).map { 0xE200 + it } + (0xE400 + bottom)
+        codes.forEach { code -> column.append(glyph(code.toChar())).append(shift(-PANEL_ADVANCE)) }
+        return column.append(shift(PANEL_ADVANCE / 2)).build()
     }
 
     /** Width of an inline player head object: an 8 px face and the 1 px gap after it. */

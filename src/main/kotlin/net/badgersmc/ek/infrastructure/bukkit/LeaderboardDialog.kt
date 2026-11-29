@@ -63,15 +63,16 @@ class LeaderboardDialog(
         val current = view.copy(period = period, page = board.page)
         val themed = art()
         val close = if (themed) LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true) else MenuStyle.text("Close")
+        val buttons = buttons(current, board, available, themed)
         player.showDialog(Dialog.create { factory ->
             factory.empty()
                 .base(DialogBase.builder(MenuStyle.title("KOTH Leaderboard"))
                     .canCloseWithEscape(true)
                     .pause(false)
                     .afterAction(DialogBase.DialogAfterAction.NONE)
-                    .body(body(current, board, themed))
+                    .body(body(current, board, themed, buttonRows = (buttons.size + 1) / 2))
                     .build())
-                .type(DialogType.multiAction(buttons(current, board, available, themed))
+                .type(DialogType.multiAction(buttons)
                     .columns(2)
                     .exitAction(ActionButton.builder(close).width(WIDTH * 2 + 4)
                         .action(DialogAction.customClick({ _, audience -> audience.closeDialog() }, ONE_USE)).build())
@@ -80,25 +81,34 @@ class LeaderboardDialog(
     }
 
     /** Heading, one row per rank with its head or banner, then the viewer's own rank, like enthusia.info/leaderboards. */
-    private fun body(view: View, board: LeaderboardPage, themed: Boolean): List<DialogBody> {
+    private fun body(view: View, board: LeaderboardPage, themed: Boolean, buttonRows: Int): List<DialogBody> {
         val heading = Component.text("${title(view.period)}  ", MenuStyle.GOLD)
             .append(Component.text("${view.side.label}  ", MenuStyle.CREAM))
             .append(Component.text("Page ${board.page} of ${board.pages}", if (themed) MenuStyle.CREAM else MenuStyle.MUTED))
-        // The banner line is measured before its cursor moves are applied, so it needs room for the art and the text.
-        // Each line with the width it draws at, so the last one can carry the button panel centred under it.
-        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) to LeaderboardArt.BANNER_ADVANCE else heading to 0)
-        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED).let { it to TextWidth.of(it) }
-        board.rows.forEach { row -> lines += line(row, themed) to LeaderboardArt.ROW_ADVANCE }
-        if (themed) lines += LeaderboardArt.divider() to LeaderboardArt.DIVIDER_ADVANCE
-        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) to LeaderboardArt.ROW_ADVANCE }
-            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED).let { it to TextWidth.of(it) }
-        if (themed) lines[lines.lastIndex] = lines.last().let { (content, width) -> LeaderboardArt.withPanel(content, width) to width }
+        val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) else heading)
+        if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED)
+        board.rows.forEach { row -> lines += line(row, themed) }
+        if (themed) lines += LeaderboardArt.divider()
+        if (view.side == LeaderboardSide.PLAYERS) lines += board.viewer?.let { yours(it, themed) }
+            ?: Component.text("You have no wins in this period yet", MenuStyle.MUTED)
+        // The panel behind the whole dialog hangs from a blank first row above the heading, the way the LumaGuilds
+        // dialog surfaces do it, so no other line carries art that could change its height.
+        if (themed) lines[0] = Component.text().append(LeaderboardArt.background(panelHeight(lines.size, buttonRows)))
+            .append(Component.newline()).append(lines[0]).build()
         // Lines are measured before their cursor moves are applied, so each needs room for the art and the text.
-        // The panel line is the widest (panel plus content), so it gets the largest box the client allows; if it
-        // wrapped, the extra lines would push the buttons down past the bottom of the panel.
-        return lines.mapIndexed { index, (content, _) ->
-            DialogBody.plainMessage(content, if (themed && index == lines.lastIndex) PANEL_LINE_WIDTH else BANNER_WIDTH)
-        }
+        return lines.map { DialogBody.plainMessage(it, LINE_WIDTH) }
+    }
+
+    /**
+     * Height of the background panel from the top of the first body's blank row down past the buttons, in GUI px.
+     * Native layout: a text body is 9 px per row plus 4 px padding above and below, and bodies sit 10 px apart.
+     */
+    internal fun panelHeight(lineCount: Int, buttonRows: Int): Int {
+        val firstBody = 2 * 9 + 4 // the blank row and the heading, then the bottom padding
+        val otherBodies = (lineCount - 1) * (10 + 9 + 8)
+        val grid = buttonRows * BUTTON_HEIGHT + (buttonRows - 1) * BUTTON_SPACING
+        // The dialog clips anything below its last button, so the panel ends exactly there.
+        return firstBody + otherBodies + GAP_TO_BUTTONS + grid
     }
 
     private fun rank(rank: Int, themed: Boolean): Component = if (themed) LeaderboardArt.rank(rank)
@@ -158,8 +168,13 @@ class LeaderboardDialog(
     private companion object {
         const val WIDTH = 120
         const val ROW_WIDTH = 244
-        const val BANNER_WIDTH = 520
-        const val PANEL_LINE_WIDTH = 1024
+        // Wide enough for the widest art (the 257 px panel) and no wider: a box wider than the screen at a large GUI
+        // scale pushes the whole dialog off centre.
+        const val LINE_WIDTH = 260
+        // Measured on BUILD: from the end of the last body to the first row of buttons, and the button grid itself.
+        const val GAP_TO_BUTTONS = 8
+        const val BUTTON_HEIGHT = 20
+        const val BUTTON_SPACING = 2
         val PERIODS = listOf("daily", "weekly", "season", "lifetime")
         val ONE_USE: ClickCallback.Options = ClickCallback.Options.builder().uses(1).lifetime(Duration.ofMinutes(10)).build()
     }

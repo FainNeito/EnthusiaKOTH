@@ -36,8 +36,23 @@ class LeaderboardArtTest {
     @Test fun `rows and buttons end exactly after their art`() {
         // The left and right content plus every cursor move net out, so only the bar's own advance remains.
         assertEquals(-(12 + 6), spaces(LeaderboardArt.row(Component.text("ab"), 12, Component.text("c"), 6, viewer = false)))
-        assertEquals(-TextWidth.of("Previous"), spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
-        assertEquals(-TextWidth.of("Close"), spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
+        // Labels are 3 px narrower than the art's advance: 4 px inside the button, so the client never scrolls them.
+        assertEquals(-TextWidth.of("Previous") - 3, spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
+        assertEquals(-TextWidth.of("Close") - 3, spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
+    }
+
+    private fun strips(component: Component): List<Int> {
+        val own = (component as? TextComponent)?.content().orEmpty().map { it.code }.filter { it in 0xE100..0xE6FF }
+        return own + component.children().flatMap(::strips)
+    }
+
+    @Test fun `background is a column of strips that takes no width`() {
+        val column = LeaderboardArt.background(100)
+        // 100 px: the top strip, middles 9 px apart down to the bottom strip, and the bottom strip at exactly 90 px.
+        assertEquals(listOf(0xE100) + (1..9).map { 0xE200 + it } + (0xE400 + 90), strips(column))
+        // Each strip's advance is undone, so only the moves remain: one panel width back per strip.
+        assertEquals(-11 * LeaderboardArt.PANEL_ADVANCE, spaces(column))
+        assertEquals(0xE400 + LeaderboardArt.MAX_PANEL_HEIGHT - 10, strips(LeaderboardArt.background(10_000)).last())
     }
 
     @Test fun `default font widths`() {
