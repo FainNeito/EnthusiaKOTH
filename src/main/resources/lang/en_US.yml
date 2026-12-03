@@ -251,8 +251,8 @@ flare:
   started_broadcast: "<prefix><color:#ffcf1f><player> <color:#fff6e0>started the <color:#ffcf1f><koth> <color:#fff6e0>KOTH with a flare! Go to <color:#ffcf1f><location><color:#fff6e0>!"
 
 bossbar:
-  format_with_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>|<color:#ffcf1f><capper><contested> <color:#ffcf1f>|<color:#ffcf1f><time>"
-  format_no_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>|<color:#ffcf1f><time>"
+  format_with_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>| <color:#ffcf1f><capper><contested> <color:#ffcf1f>| <color:#ffcf1f><time>"
+  format_no_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>| <color:#ffcf1f><time>"
   contested: "<shadow:#000000:1><color:#fff6e0> ⚔"
 
 progress_bar:

@@ -64,6 +64,11 @@ class ArenaNameRendererTest {
             "capper" to "FainNoir", "contested" to service.msg("bossbar.contested"), "time" to "1m 45s")
         assertTrue(plain.serialize(result).contains("Summit 🏆"))
         assertFalse(plain.serialize(result).contains("TextComponent"))
+        // Each separator has a space after it, so the capper and the time don't run into the bar.
+        assertTrue(plain.serialize(result).contains("| FainNoir"))
+        assertTrue(plain.serialize(result).contains("| 1m 45s"))
+        assertTrue(plain.serialize(service.arenaMsg("bossbar.format_no_capper", "koth_name" to "Summit".arenaComponent(), "time" to "2m 0s"))
+            .endsWith("| 2m 0s"))
         val rendered = leaves(result)
         assertEquals(TextColor.color(0xFF5555), rendered.first { it.first.contains("Summit") }.second.color())
         // The time keeps the studio gold from the bossbar template rather than inheriting the arena name colour.
