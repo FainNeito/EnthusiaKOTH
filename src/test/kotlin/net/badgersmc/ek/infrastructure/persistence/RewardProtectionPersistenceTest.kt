@@ -21,6 +21,12 @@ class RewardProtectionPersistenceTest {
         assertTrue(reserve(restarted,at=now.plusSeconds(86401)))
         ds.connection.use { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM koth_reward_audit WHERE accepted=0").use { r -> r.next(); assertEquals(1,r.getInt(1)) } } }
     }
+    @Test fun `unopposed win reserves only when opposition is not required`() {
+        val store=SqlRewardProtectionStore(source()); store.init(); val now=Instant.now()
+        assertThrows(IllegalArgumentException::class.java) { store.reserve(UUID.randomUUID(),"hill",setOf("guild:a"),emptySet(),now,RewardProtectionConfig(),"") }
+        assertTrue(store.reserve(UUID.randomUUID(),"hill",setOf("guild:a"),emptySet(),now,RewardProtectionConfig(requireOpposition=false),""))
+        assertTrue(store.reserve(UUID.randomUUID(),"hill",setOf("guild:a"),emptySet(),now,RewardProtectionConfig(requireOpposition=false,maximumRepeatedWins=1),""))
+    }
     @Test fun `alliance component identities prevent rotating guild representative bypass`() {
         val store=SqlRewardProtectionStore(source()); store.init(); val now=Instant.now(); val cfg=RewardProtectionConfig(maximumRepeatedWins=1)
         assertTrue(store.reserve(UUID.randomUUID(),"a",setOf("guild:a","guild:ally"),setOf("guild:b","guild:alt"),now,cfg,""))

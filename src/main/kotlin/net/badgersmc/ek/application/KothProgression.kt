@@ -25,7 +25,7 @@ data class ProgressionPolicy(
         integrity.validate()
         require(poolCents in 0..100_000_000 && packageUnits in 0..100)
         require(contributionPercent.isFinite() && contributionPercent in 10.0..100.0)
-        require(minimumScoringSeconds >= 1 && minimumOppositionSeconds >= 1)
+        require(minimumScoringSeconds >= 1 && minimumOppositionSeconds >= 0)
         require(minimumRosterAgeSeconds >= 0)
         require(challenges.size <= 32 && packages.size <= 8)
         require(challenges.map { it.id }.distinct().size == challenges.size)

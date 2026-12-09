@@ -3,6 +3,9 @@ config-version: 8
 # Disabled until TEST acceptance. Enabling requires the alliance-capable LumaGuilds API.
 reward-protection:
   enabled: false
+  # False lets a team that held the point unopposed still win and get its rewards,
+  # and the win also counts for progression. True withholds unopposed wins.
+  require-opposition: true
   minimum-opposition-seconds: 30
   minimum-account-age-days: 7
   minimum-playtime-minutes: 120

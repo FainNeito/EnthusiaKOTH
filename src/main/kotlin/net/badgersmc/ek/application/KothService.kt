@@ -129,7 +129,10 @@ class KothService(
     fun relationChanged() { protectedMatches.values.forEach { it.relationChanged() } }
 
     private fun initializeProtection(event: KothEvent) {
-        progressionMatches.putIfAbsent(event.id, progressionPolicy().also { it.validate() })
+        // The opposition switch also frees progression from its opposition minimum, frozen with the match.
+        progressionMatches.putIfAbsent(event.id, progressionPolicy()
+            .let { if (cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
+            .also { it.validate() })
         if (!event.isPrivateTest && progressionMatches[event.id]?.enabled == true)
             matchArenaIdentities.putIfAbsent(event.id, arenaIdentity(event.arena))
         val policy = cfgLoader().rewardProtection
@@ -157,7 +160,7 @@ class KothService(
         val reason = when {
             !match.available -> "ALLIANCE_DATA_UNAVAILABLE"
             candidate == null -> "NO_WINNER"
-            opponents.isEmpty() -> "INSUFFICIENT_OPPOSITION"
+            opponents.isEmpty() && match.config.requireOpposition -> "INSUFFICIENT_OPPOSITION"
             match.qualifyingSideCount(candidate) < cfgLoader().fairness.minimumParticipatingTeams -> "INSUFFICIENT_SIDES"
             else -> null
         }
