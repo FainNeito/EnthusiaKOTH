@@ -74,6 +74,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             followWarzoneCombat = boolean(config, "combat.follow-warzone-rotation", true),
             rewardProtection = net.badgersmc.ek.application.RewardProtectionConfig(
                 enabled = boolean(config, "reward-protection.enabled", false),
+                requireOpposition = boolean(config, "reward-protection.require-opposition", true),
                 minimumOppositionSeconds = integer(config, "reward-protection.minimum-opposition-seconds", 30).coerceAtLeast(1),
                 minimumAccountAgeDays = integer(config, "reward-protection.minimum-account-age-days", 7).coerceAtLeast(0),
                 minimumPlaytimeMinutes = integer(config, "reward-protection.minimum-playtime-minutes", 120).coerceAtLeast(0),
