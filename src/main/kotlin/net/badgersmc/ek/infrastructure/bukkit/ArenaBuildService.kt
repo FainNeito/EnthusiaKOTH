@@ -57,9 +57,12 @@ class ArenaBuildService(
     private val editing = mutableSetOf<String>()
     private val parsed = mutableMapOf<String, BlockData>()
 
-    /** Puts back any arena the server stopped in the middle of. Call once on enable. */
-    fun recover() {
-        store.journals().forEach { build ->
+    /**
+     * Puts back any arena the server stopped in the middle of. Call once on enable; call again with [only] for arenas
+     * whose world loaded late (never for an arena that may be building for a running KOTH).
+     */
+    fun recover(only: Set<String>? = null) {
+        store.journals().filter { only == null || it.arenaId in only }.forEach { build ->
             runCatching { restoreNow(build) }
                 .onSuccess { plugin.logger.warning("Restored the base form of arena '${build.arenaId}' after an interrupted KOTH (${build.blocks.size} blocks)") }
                 .onFailure { plugin.logger.severe("Could not restore arena '${build.arenaId}' after an interrupted KOTH: ${it.message}; its journal is kept for the next start") }
