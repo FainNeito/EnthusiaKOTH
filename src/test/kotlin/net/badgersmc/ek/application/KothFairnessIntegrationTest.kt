@@ -294,4 +294,35 @@ class KothFairnessIntegrationTest {
         // The test clock never moves, so the second loss falls inside sounds.control-cooldown-seconds.
         heardLost(capper, 1)
     }
+    /** Capper's guild holds the point; Idle, in [otherGuild], joins it a tick later. Returns whether the event is still running. */
+    private fun allyJoins(alliesHelp: Boolean, allied: Boolean): Boolean {
+        val otherGuild = UUID.randomUUID()
+        idleCanCapture()
+        every { guilds.playerGuildId(idle) } returns otherGuild
+        every { guilds.guildName(otherGuild) } returns "Other"
+        every { guilds.allianceGraph() } returns if (allied) mapOf(guild to setOf(otherGuild), otherGuild to setOf(guild)) else emptyMap()
+        val service = service()
+        assertTrue(service.startEvent(arena().copy(captureSeconds = 3, contestWhenMultipleCappers = true, alliesHelp = alliesHelp),
+            teamMode = TeamMode.GUILD))
+        service.tick() // Capper takes the point
+        every { zone.contains(idle.location) } returns true
+        repeat(5) { service.tick() }
+        return service.activeEvent != null
+    }
+
+    @Test fun `with allies-help on an allied guild on the point helps the holder win`() {
+        assertFalse(allyJoins(alliesHelp = true, allied = true))
+        verify(exactly = 1) { stats.incrementWin("guild:$guild", "capture") }
+        verify(exactly = 0) { stats.incrementWin(match { it != "guild:$guild" }, any()) }
+    }
+
+    @Test fun `with allies-help off an allied guild contests the holder`() {
+        assertTrue(allyJoins(alliesHelp = false, allied = true))
+        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+    }
+
+    @Test fun `allies-help does not stop a guild that is not allied from contesting`() {
+        assertTrue(allyJoins(alliesHelp = true, allied = false))
+        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+    }
 }

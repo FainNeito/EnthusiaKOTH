@@ -238,7 +238,22 @@ class KothService(
             if (playerY !in zone.minY..zone.maxY) return false
             val dx = playerX - objectiveX
             val dz = playerZ - objectiveZ
-            return dx * dx + dz * dz <= zone.radiusSq
+            return zone.shape.covers(dx, dz, zone.radius)
+        }
+
+        /**
+         * Maps each guild on the point to the guild it stands with. The holder leads first, so its allies keep its capture
+         * going; any other guild joins the first side whose leader it is directly allied with, or leads a side of its own.
+         */
+        internal fun allySides(teams: List<TeamId>, holder: TeamId?, allied: (TeamId, TeamId) -> Boolean): Map<TeamId, TeamId> {
+            val leaders = mutableListOf<TeamId>()
+            val sides = linkedMapOf<TeamId, TeamId>()
+            (listOfNotNull(holder?.takeIf { it in teams }) + teams).distinct().forEach { team ->
+                val leader = leaders.firstOrNull { it.mode == TeamMode.GUILD && team.mode == TeamMode.GUILD && allied(it, team) }
+                    ?: team.also { leaders += it }
+                sides[team] = leader
+            }
+            return sides
         }
 
         internal fun supportsPrivateTesting(arena: KothArena): Boolean =
@@ -447,14 +462,16 @@ class KothService(
             val participants=matchParticipants.getOrPut(event.id) { mutableMapOf() }
             playersInZone.forEach { player -> participants.putIfAbsent(player.uniqueId,teamFor(player,event)?.storageKey() ?: "unknown") }
         }
-        val teamsInZone = resolveTeams(playersInZone, event)
+        val sides = alliedSides(event, resolveTeams(playersInZone, event))
+        val sideOf = { player: Player -> teamFor(player, event)?.let { sides[it] ?: it } }
+        val teamsInZone = sides.values.distinct()
         event.scoringParticipation.observe(teamsInZone)
         val previousScores = event.scores.toMap()
         val previousController = event.currentController
         when {
             arena.family.equals("score", true) -> applyMovingScore(event, teamsInZone)
             arena.family.equals("moving", true) -> applyMovingScore(event, teamsInZone)
-            arena.family.equals("conquest", true) -> tickConquest(event, arena, teamsInZone, playersInZone)
+            arena.family.equals("conquest", true) -> tickConquest(event, arena, teamsInZone, playersInZone, sideOf)
             else -> tickCaptureFamily(event, arena, teamsInZone)
         }
         if (previousController != event.currentController) lifecycle(event, net.badgersmc.ek.api.KothLifecycle.CONTROL_CHANGED)
@@ -481,7 +498,7 @@ class KothService(
 
         val contested = teamsInZone.size > 1
         if (cfg.display.actionbar) showCaptureStatus(event, playersInZone,
-            contested && (arena.family.lowercase() in setOf("score", "moving", "conquest") || arena.contestWhenMultipleCappers), cfg)
+            contested && (arena.family.lowercase() in setOf("score", "moving", "conquest") || arena.contestWhenMultipleCappers), cfg, sideOf)
         val timeLeft = formatTime(event.endsAt.epochSecond - now.epochSecond)
         val recipients = eventRecipients(event)
         objectiveMarkerService.show(
@@ -547,14 +564,16 @@ class KothService(
         )
     }
 
-    private fun tickConquest(event: KothEvent, arena: KothArena, teamsInZone: List<TeamId>, players: List<Player>) {
+    private fun tickConquest(event: KothEvent, arena: KothArena, teamsInZone: List<TeamId>, players: List<Player>,
+                             sideOf: (Player) -> TeamId?) {
         if (teamsInZone.size != 1) {
             event.currentController = null
             return
         }
         val team = teamsInZone.first()
         event.currentController = team
-        val capperCount = players.count { player -> teamFor(player, event) == team }
+        // Allies standing with the holder count toward the capture speed bonus.
+        val capperCount = players.count { player -> sideOf(player) == team }
         val multiplier = arena.captureSpeedBonuses[capperCount] ?: 1.0
         event.addScore(team, multiplier)
     }
@@ -1258,6 +1277,19 @@ class KothService(
     private fun resolveTeams(players: List<Player>, event: KothEvent): List<TeamId> =
         players.mapNotNull { teamFor(it, event) }.distinct()
 
+    private var allianceCache: Pair<Instant, Map<UUID, Set<UUID>>?>? = null
+
+    /** Each team on the point mapped to the side it plays for; without allies-help every team is its own side. */
+    private fun alliedSides(event: KothEvent, teams: List<TeamId>): Map<TeamId, TeamId> {
+        if (!event.arena.alliesHelp || teams.count { it.mode == TeamMode.GUILD } < 2) return teams.associateWith { it }
+        val now = clock.instant()
+        // Alliances change rarely; reading them at most every five seconds keeps the per-second tick cheap.
+        val graph = allianceCache?.takeIf { Duration.between(it.first, now).seconds < 5 }?.second
+            ?: runCatching { guilds.allianceGraph() }.getOrNull().also { allianceCache = now to it }
+            ?: return teams.associateWith { it }
+        return allySides(teams, event.currentController) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
+    }
+
     private fun consumeRecipientBudget(event: KothEvent): Boolean {
         val remaining = recipientBudgets[event.id] ?: return true
         if (remaining <= 0) return false
@@ -1293,7 +1325,8 @@ class KothService(
     }
 
     /** Tells each player on the point, above their hotbar, whether they are capturing, contested or still being held off. */
-    private fun showCaptureStatus(event: KothEvent, playersInZone: List<Player>, contested: Boolean, cfg: EnthusiaKothConfig) {
+    private fun showCaptureStatus(event: KothEvent, playersInZone: List<Player>, contested: Boolean, cfg: EnthusiaKothConfig,
+                                  sideOf: (Player) -> TeamId?) {
         val controller = event.currentController
         val left = if (event.arena.family.equals("capture", true)) {
             (event.arena.captureSeconds - (controller?.let { event.scores[it] } ?: 0.0)).toLong().coerceAtLeast(0)
@@ -1305,7 +1338,7 @@ class KothService(
             val key = when {
                 contested -> "koth.actionbar.contested"
                 controller == null -> "koth.actionbar.starting"
-                teamFor(player, event) == controller -> "koth.actionbar.capturing"
+                sideOf(player) == controller -> "koth.actionbar.capturing"
                 else -> "koth.actionbar.held"
             }
             player.sendActionBar(lang.arenaMsg(key, *values))

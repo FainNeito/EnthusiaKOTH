@@ -277,14 +277,19 @@ arenas:
     protected-region:
       corner-1: { x: -32.0, y: -64.0, z: -32.0 }
       corner-2: { x: 32.0, y: 320.0, z: 32.0 }
-    # The capture area is the square the outline draws: radius blocks from the centre to each side, corners included.
+    # The capture area is the shape the outline draws, reaching radius blocks out from the centre.
+    # capture-shape: "square" (corners included) or "circle". Pick the one that matches the arena's build.
     radius: 5.0
+    capture-shape: "square"
     duration-seconds: 900
     capture-seconds: 120
     leave-behavior: "RESET"
     decay-per-second: 1.0
     ignore-factions: false
     contest-when-multiple-cappers: true
+    # true: allied guilds on the point fight as one side. They don't contest each other, an ally's presence keeps
+    # the holder's capture going, and only the guild that holds the point wins. false: allies contest like anyone else.
+    allies-help: false
     flares-must-be-placed-on-cap: true
     schedule: []
     rewards: []

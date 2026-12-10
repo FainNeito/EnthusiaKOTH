@@ -1,5 +1,6 @@
 package net.badgersmc.ek.application
 
+import net.badgersmc.ek.domain.CaptureShape
 import net.badgersmc.ek.domain.CaptureZone
 import net.badgersmc.ek.domain.KothEvent
 import org.bukkit.Bukkit
@@ -22,7 +23,7 @@ class ObjectiveMarkerService {
         val world = Bukkit.getWorld(event.arena.zone.worldName) ?: return
         if (moving) {
             val point = event.movingPoint ?: return
-            showMoving(event.id, world, point, event.arena.zone.radius, audience, movingFloor)
+            showMoving(event.id, world, point, event.arena.zone.radius, event.arena.zone.shape, audience, movingFloor)
             return
         }
         val points = staticZonePoints(event.arena.zone)
@@ -53,6 +54,7 @@ class ObjectiveMarkerService {
         world: org.bukkit.World,
         point: Triple<Double, Double, Double>,
         radius: Double,
+        shape: CaptureShape,
         audience: Collection<Player>,
         movingFloor: Boolean,
     ) {
@@ -61,11 +63,11 @@ class ObjectiveMarkerService {
         val viewers = audience.filter { it.isOnline && it.world.uid == world.uid }
         // The floor outline: the edge of the capture square, lit up in the floor under it. Only solid blocks are used,
         // so it never draws over gaps; with no floor under the point it falls back to the gold particle outline.
-        val cells = if (movingFloor) movingFloorCells(x, y, z, half).filterTo(mutableSetOf()) { cell ->
+        val cells = if (movingFloor) movingFloorCells(x, y, z, half, shape).filterTo(mutableSetOf()) { cell ->
             world.isChunkLoaded(cell.x shr 4, cell.z shr 4) && world.getBlockAt(cell.x, cell.y, cell.z).type.let { it.isSolid && it.isOccluding }
         } else emptySet()
         updateFloor(eventId, world, cells, viewers)
-        val outline = if (cells.isEmpty()) movingSquarePoints(x, y + 0.1, z, half) else emptyList()
+        val outline = if (cells.isEmpty()) movingOutlinePoints(x, y + 0.1, z, half, shape) else emptyList()
         val beam = (1..8).map { ObjectiveMarkerPoint(x, y + 0.5 + it * 0.75, z) }
         viewers.forEach { player ->
             outline.forEach { player.spawnParticle(Particle.DUST, Location(world, it.x, it.y, it.z), 1, 0.0, 0.0, 0.0, 0.0, GOLD_DUST) }
@@ -113,30 +115,48 @@ class ObjectiveMarkerService {
         /** Golden, like the arena's gold accents, and distinct from every block the arena is built from. */
         private val FLOOR_MARKER = org.bukkit.Material.OCHRE_FROGLIGHT
 
-        /** The floor blocks along the edge of the moving capture square: the blocks whose centres lie inside it. */
-        internal fun movingFloorCells(centerX: Double, y: Double, centerZ: Double, half: Double): Set<FloorCell> {
+        /**
+         * The floor blocks along the edge of the moving capture area: the blocks whose centres lie inside it and that
+         * touch a block outside it.
+         */
+        internal fun movingFloorCells(centerX: Double, y: Double, centerZ: Double, half: Double,
+                                      shape: CaptureShape = CaptureShape.SQUARE): Set<FloorCell> {
             val minX = kotlin.math.ceil(centerX - half - 0.5).toInt()
             val maxX = kotlin.math.floor(centerX + half - 0.5).toInt()
             val minZ = kotlin.math.ceil(centerZ - half - 0.5).toInt()
             val maxZ = kotlin.math.floor(centerZ + half - 0.5).toInt()
             val floorY = kotlin.math.floor(y).toInt() - 1
             if (minX > maxX || minZ > maxZ) return emptySet()
-            return buildSet {
+            if (shape == CaptureShape.SQUARE) return buildSet {
                 for (x in minX..maxX) { add(FloorCell(x, floorY, minZ)); add(FloorCell(x, floorY, maxZ)) }
                 for (z in minZ..maxZ) { add(FloorCell(minX, floorY, z)); add(FloorCell(maxX, floorY, z)) }
             }
+            fun inside(x: Int, z: Int) = shape.covers(x + 0.5 - centerX, z + 0.5 - centerZ, half)
+            return buildSet {
+                for (x in minX..maxX) for (z in minZ..maxZ) {
+                    if (inside(x, z) && !(inside(x + 1, z) && inside(x - 1, z) && inside(x, z + 1) && inside(x, z - 1))) add(FloorCell(x, floorY, z))
+                }
+            }
         }
 
-        /** The moving capture square's outline, every half block along its edges. */
-        internal fun movingSquarePoints(centerX: Double, y: Double, centerZ: Double, half: Double): List<ObjectiveMarkerPoint> =
+        /** The moving capture area's outline, every half block along its edge. */
+        internal fun movingOutlinePoints(centerX: Double, y: Double, centerZ: Double, half: Double,
+                                         shape: CaptureShape = CaptureShape.SQUARE): List<ObjectiveMarkerPoint> =
             net.badgersmc.ek.infrastructure.display.ZoneBorderService
-                .squarePoints(centerX - half, centerZ - half, centerX + half, centerZ + half, y)
+                .outlinePoints(shape, centerX, centerZ, half, y)
                 .map { (px, py, pz) -> ObjectiveMarkerPoint(px, py, pz) }
 
         internal fun staticZonePoints(zone: CaptureZone): List<ObjectiveMarkerPoint> {
             val y = zone.objectiveY + 0.35
-            val centerX = (zone.minX + zone.maxX) / 2.0
-            val centerZ = (zone.minZ + zone.maxZ) / 2.0
+            val centerX = zone.centerX
+            val centerZ = zone.centerZ
+            if (zone.shape == CaptureShape.CIRCLE) return listOf(
+                ObjectiveMarkerPoint(centerX - zone.halfWidth, y, centerZ),
+                ObjectiveMarkerPoint(centerX + zone.halfWidth, y, centerZ),
+                ObjectiveMarkerPoint(centerX, y, centerZ - zone.halfWidth),
+                ObjectiveMarkerPoint(centerX, y, centerZ + zone.halfWidth),
+                ObjectiveMarkerPoint(centerX, y, centerZ),
+            )
             return listOf(
                 ObjectiveMarkerPoint(zone.minX, y, zone.minZ),
                 ObjectiveMarkerPoint(zone.minX, y, zone.maxZ),
