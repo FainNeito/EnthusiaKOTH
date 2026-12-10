@@ -679,11 +679,16 @@ class KothCommand(
             sender.sendMessage(lang.msg("command.error.player_not_found"))
             return
         }
-        val wins = stats.totalWins("solo:${player.uniqueId}")
+        val wins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.SOLO, player.uniqueId).storageKey())
         sender.sendMessage(
-            if (sender == player) lang.msg("command.error.stats_self", "wins" to wins.toString())
-            else lang.msg("command.error.stats_other", "player" to player.name, "wins" to wins.toString()),
+            if (sender == player) lang.msg("command.error.stats_solo_self", "wins" to wins.toString())
+            else lang.msg("command.error.stats_solo_other", "player" to player.name, "wins" to wins.toString()),
         )
+        // Guild wins belong to the guild, not to one member, so they are counted on a line of their own.
+        val guildId = runCatching { guilds.playerGuildId(player) }.getOrNull() ?: return
+        val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
+        val guildName = runCatching { guilds.guildName(guildId) }.getOrNull() ?: guildId.toString().take(8)
+        sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
     }
 
     private data class ParsedStartOptions(val tier: StartTier?, val teamMode: TeamMode)
