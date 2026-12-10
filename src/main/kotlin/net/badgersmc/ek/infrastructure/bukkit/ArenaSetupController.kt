@@ -1,5 +1,6 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import net.badgersmc.ek.domain.CaptureShape
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import io.papermc.paper.event.player.AsyncChatEvent
@@ -30,14 +31,14 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /** What a click in the arena editor does. Slots are a layout detail; the click handler only sees actions. */
-enum class SetupAction { WAND, REGION, HEIGHT, CENTER, RADIUS, PREVIEW, FAMILY, NAME, DURATION, CAPTURE, LEAVE, INVENTORY, EXPERIENCE, ENABLED,
+enum class SetupAction { WAND, REGION, HEIGHT, CENTER, RADIUS, SHAPE, PREVIEW, FAMILY, NAME, DURATION, CAPTURE, LEAVE, ALLIES, INVENTORY, EXPERIENCE, ENABLED,
     MANAGE, TAB_AREA, TAB_RULES, TAB_REVIEW, CANCEL, SAVE }
 
 /** Tabs across the top, the page's controls along the middle row, Discard / status / Save along the bottom. */
 enum class ArenaSetupPage(private val layout: Map<Int, SetupAction>) {
     AREA(mapOf(8 to SetupAction.NAME, 19 to SetupAction.WAND, 20 to SetupAction.REGION, 21 to SetupAction.HEIGHT, 22 to SetupAction.CENTER,
-        23 to SetupAction.RADIUS, 24 to SetupAction.PREVIEW, 25 to SetupAction.FAMILY)),
-    RULES(mapOf(19 to SetupAction.DURATION, 20 to SetupAction.CAPTURE, 21 to SetupAction.LEAVE, 23 to SetupAction.INVENTORY,
+        23 to SetupAction.RADIUS, 24 to SetupAction.PREVIEW, 25 to SetupAction.FAMILY, 26 to SetupAction.SHAPE)),
+    RULES(mapOf(19 to SetupAction.DURATION, 20 to SetupAction.CAPTURE, 21 to SetupAction.LEAVE, 22 to SetupAction.ALLIES, 23 to SetupAction.INVENTORY,
         24 to SetupAction.EXPERIENCE, 25 to SetupAction.ENABLED)),
     REVIEW(mapOf(24 to SetupAction.MANAGE));
 
@@ -172,6 +173,7 @@ class ArenaSetupController(
                 put(SetupAction.HEIGHT, icon(Material.SCAFFOLDING, "height", lore = "height-hint"))
                 put(SetupAction.CENTER, icon(Material.COMPASS, "center", center, "center-hint"))
                 put(SetupAction.RADIUS, icon(Material.TARGET, "radius", a.radius, "adjust-radius"))
+                put(SetupAction.SHAPE, icon(if (a.captureShape == "circle") Material.SNOWBALL else Material.STONE_BUTTON, "shape", MenuStyle.label(a.captureShape), "shape-hint"))
                 put(SetupAction.PREVIEW, icon(Material.ENDER_EYE, "preview", lore = "preview-hint"))
                 if (draft.creating) put(SetupAction.FAMILY, icon(MenuStyle.familyIcon(a.family), "family", MenuStyle.label(a.family), "family-hint"))
             }
@@ -179,6 +181,7 @@ class ArenaSetupController(
                 put(SetupAction.DURATION, icon(Material.CLOCK, "duration", MenuStyle.duration(a.durationSeconds.toLong()), "adjust-minute"))
                 put(SetupAction.CAPTURE, icon(Material.LIGHT_WEIGHTED_PRESSURE_PLATE, "capture", MenuStyle.duration(a.captureSeconds.toLong()), "adjust-capture"))
                 put(SetupAction.LEAVE, icon(Material.REPEATER, "leave", MenuStyle.label(a.leaveBehavior), "leave-hint"))
+                put(SetupAction.ALLIES, icon(Material.WHITE_BANNER, "allies", MenuStyle.onOff(a.alliesHelp), "allies-hint"))
                 put(SetupAction.INVENTORY, icon(Material.CHEST, "inventory", MenuStyle.onOff(a.keepInventory), "inventory-hint"))
                 put(SetupAction.EXPERIENCE, icon(Material.EXPERIENCE_BOTTLE, "experience", MenuStyle.onOff(a.keepExperience), "experience-hint"))
                 put(SetupAction.ENABLED, icon(if (a.enabled) Material.LIME_DYE else Material.GRAY_DYE, "enabled", MenuStyle.onOff(a.enabled), "enable-hint"))
@@ -186,9 +189,10 @@ class ArenaSetupController(
             ArenaSetupPage.REVIEW -> {
                 val r = text("review-hint")
                 inv.setItem(20, icon(Material.MAP, "review-area", "", listOf(MenuStyle.line("Boundary", boundary), MenuStyle.line("Capture point", center),
-                    MenuStyle.line("Capture area", "${a.radius} blocks out from the centre"), r)))
+                    MenuStyle.line("Capture area", "${MenuStyle.label(a.captureShape)}, ${a.radius} blocks out from the centre"), r)))
                 inv.setItem(21, icon(Material.CLOCK, "review-rules", "", listOf(MenuStyle.line("Event length", MenuStyle.duration(a.durationSeconds.toLong())),
-                    MenuStyle.line("Time to capture", MenuStyle.duration(a.captureSeconds.toLong())), MenuStyle.line("When the holder leaves", MenuStyle.label(a.leaveBehavior)), r)))
+                    MenuStyle.line("Time to capture", MenuStyle.duration(a.captureSeconds.toLong())), MenuStyle.line("When the holder leaves", MenuStyle.label(a.leaveBehavior)),
+                    MenuStyle.line("Allies help each other", MenuStyle.onOff(a.alliesHelp)), r)))
                 inv.setItem(22, icon(Material.CHEST, "review-deaths", "", listOf(MenuStyle.line("Keep inventory", MenuStyle.onOff(a.keepInventory)),
                     MenuStyle.line("Keep XP", MenuStyle.onOff(a.keepExperience)), r)))
                 inv.setItem(23, icon(if (a.enabled) Material.LIME_DYE else Material.GRAY_DYE, "review-status", "", listOf(MenuStyle.line("Arena enabled", MenuStyle.onOff(a.enabled)), r)))
@@ -246,7 +250,9 @@ class ArenaSetupController(
                     SetupAction.NAME -> { requestDisplayName(player, draft); return@guarded }
                     SetupAction.DURATION -> draft.arena = a.copy(durationSeconds = (a.durationSeconds + if (right) -60 else 60).coerceIn(15, 86400))
                     SetupAction.CAPTURE -> draft.arena = a.copy(captureSeconds = (a.captureSeconds + if (right) -15 else 15).coerceIn(1, 86400))
+                    SetupAction.SHAPE -> draft.arena = a.copy(captureShape = if (a.captureShape == "circle") "square" else "circle")
                     SetupAction.RADIUS -> draft.arena = a.copy(radius = (a.radius + if (right) -1 else 1).coerceIn(.5, 256.0))
+                    SetupAction.ALLIES -> draft.arena = a.copy(alliesHelp = !a.alliesHelp)
                     SetupAction.INVENTORY -> draft.arena = a.copy(keepInventory = !a.keepInventory)
                     SetupAction.EXPERIENCE -> draft.arena = a.copy(keepExperience = !a.keepExperience)
                     SetupAction.LEAVE -> { val choices = listOf("RESET", "DECAY", "PAUSE"); draft.arena = a.copy(leaveBehavior = choices[(choices.indexOf(a.leaveBehavior) + 1) % choices.size]) }
@@ -451,10 +457,10 @@ class ArenaSetupController(
         var frames = 0
         val a = draft.arena
         val points = mutableListOf<PositionConfig>()
-        if (a.radius.isFinite() && a.radius in .1..256.0) repeat(48) { n ->
-            val angle = n * Math.PI * 2 / 48
-            points += PositionConfig(a.center.x + kotlin.math.cos(angle) * a.radius, a.center.y + .1, a.center.z + kotlin.math.sin(angle) * a.radius)
-        }
+        // The capture area as it will really be, in the arena's chosen shape.
+        if (a.radius.isFinite() && a.radius in .1..256.0) points += net.badgersmc.ek.infrastructure.display.ZoneBorderService.outlinePoints(
+            CaptureShape.parse(a.captureShape) ?: CaptureShape.SQUARE, a.center.x, a.center.z, a.radius, a.center.y + .1,
+        ).map { (x, y, z) -> PositionConfig(x, y, z) }
         if (draft.boundaryReady && a.worldGuardRegion == null) {
             val p = a.protectedRegion.corner1; val q = a.protectedRegion.corner2
             val corners = listOf(PositionConfig(p.x, p.y, p.z), PositionConfig(q.x, p.y, p.z), PositionConfig(q.x, p.y, q.z), PositionConfig(p.x, p.y, q.z),

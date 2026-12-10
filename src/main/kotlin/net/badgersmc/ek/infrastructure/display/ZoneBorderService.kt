@@ -1,5 +1,6 @@
 package net.badgersmc.ek.infrastructure.display
 
+import net.badgersmc.ek.domain.CaptureShape
 import net.badgersmc.ek.domain.CaptureZone
 import org.bukkit.Color
 import org.bukkit.Location
@@ -10,7 +11,7 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 
 /**
- * Outlines a static capture point with a square of gold dust along its edges, redrawn twice a second for
+ * Outlines a static capture point with gold dust along its edge, square or circle as the zone is shaped, redrawn twice a second for
  * players within [VIEW_DISTANCE] blocks. Particles don't show through walls and leave nothing in the world.
  * Managed per event and cancelled when the KOTH ends.
  */
@@ -23,6 +24,23 @@ class ZoneBorderService(private val plugin: JavaPlugin) {
         internal const val MAX_POINTS = 160
         private const val SPACING = 0.5
         private val DUST = Particle.DustOptions(Color.fromRGB(255, 190, 40), 1.2f)
+
+        /** Points around a circle of [radius] blocks, every [SPACING] blocks, spread wider on large zones to stay under [MAX_POINTS]. */
+        internal fun circlePoints(centerX: Double, centerZ: Double, radius: Double, y: Double): List<Triple<Double, Double, Double>> {
+            val step = maxOf(SPACING, 2 * Math.PI * radius / MAX_POINTS)
+            val count = ceil(2 * Math.PI * radius / step).toInt().coerceAtLeast(8)
+            return (0 until count).map { i ->
+                val angle = 2 * Math.PI * i / count
+                Triple(centerX + kotlin.math.cos(angle) * radius, y, centerZ + kotlin.math.sin(angle) * radius)
+            }
+        }
+
+        /** The outline of [shape] reaching [half] blocks out from the centre. */
+        internal fun outlinePoints(shape: CaptureShape, centerX: Double, centerZ: Double, half: Double, y: Double): List<Triple<Double, Double, Double>> =
+            when (shape) {
+                CaptureShape.SQUARE -> squarePoints(centerX - half, centerZ - half, centerX + half, centerZ + half, y)
+                CaptureShape.CIRCLE -> circlePoints(centerX, centerZ, half, y)
+            }
 
         /** Points along the square's four edges, every [SPACING] blocks, spread wider on large zones to stay under [MAX_POINTS]. */
         internal fun squarePoints(minX: Double, minZ: Double, maxX: Double, maxZ: Double, y: Double): List<Triple<Double, Double, Double>> {
@@ -48,7 +66,7 @@ class ZoneBorderService(private val plugin: JavaPlugin) {
         world.entities.filter { it.scoreboardTags.contains(BORDER_TAG) }.forEach { it.remove() }
         val y = zone.objectiveY + 0.1
         val center = Location(world, (zone.minX + zone.maxX) / 2.0, y, (zone.minZ + zone.maxZ) / 2.0)
-        val points = squarePoints(zone.minX, zone.minZ, zone.maxX, zone.maxZ, y).map { (x, py, z) -> Location(world, x, py, z) }
+        val points = outlinePoints(zone.shape, zone.centerX, zone.centerZ, zone.halfWidth, y).map { (x, py, z) -> Location(world, x, py, z) }
         val range = (VIEW_DISTANCE + hypot(zone.maxX - zone.minX, zone.maxZ - zone.minZ) / 2).let { it * it }
         outlines[eventKey] = plugin.server.scheduler.runTaskTimer(plugin, Runnable {
             world.players.filter { it.location.distanceSquared(center) <= range }.forEach { player ->

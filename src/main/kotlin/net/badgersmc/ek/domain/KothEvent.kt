@@ -82,6 +82,8 @@ data class KothArena(
     val movingSpeedBlocksPerSecond: Double = 1.0,
     val ignoreFactions: Boolean = false,
     val contestWhenMultipleCappers: Boolean = true,
+    /** Allied guilds on the point stand with each other as one side instead of contesting. */
+    val alliesHelp: Boolean = false,
     val flaresMustBePlacedOnCap: Boolean = true,
     val schedule: List<String> = emptyList(),
     val rewards: List<String> = emptyList(),

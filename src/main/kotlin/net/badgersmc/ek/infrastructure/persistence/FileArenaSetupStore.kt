@@ -46,6 +46,7 @@ class FileArenaSetupStore(
             put("radius", arena.radius); put("duration-seconds", arena.durationSeconds)
             put("capture-seconds", arena.captureSeconds); put("leave-behavior", arena.leaveBehavior)
             put("keep-inventory", arena.keepInventory); put("keep-experience", arena.keepExperience)
+            put("allies-help", arena.alliesHelp); put("capture-shape", arena.captureShape)
             if (creating) {
                 put("reward-family", arena.rewardFamily)
                 put("schedule", emptyList<String>()); put("rewards", emptyList<String>())
