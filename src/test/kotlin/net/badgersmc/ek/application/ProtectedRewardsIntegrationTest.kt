@@ -65,13 +65,13 @@ class ProtectedRewardsIntegrationTest {
         game()
         verify(exactly=1) { Bukkit.dispatchCommand(any(),any()) }
         verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
-        verify(exactly=1) { stats.incrementWin("guild:$a","hill") }
+        verify(exactly=1) { stats.recordWin(any(), "guild:$a", "hill", any()) }
         verify(exactly=0) { guilds.depositToVault(b,any(),any()) }
     }
     @Test fun `allied alt opponent produces no payout or win credit`() {
         every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
         game()
-        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.incrementWin(any(),any()) }
+        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.recordWin(any(), any(), any(), any()) }
         verify(exactly=1) { store.reject(any(),any(),any(),match { it.contains("INSUFFICIENT_OPPOSITION") }) }
         // Players are told the point was held but uncontested, not just that there was no winner.
         verify(exactly=1) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
@@ -83,7 +83,7 @@ class ProtectedRewardsIntegrationTest {
         verify(exactly=0) { store.reject(any(),any(),any(),any()) }
         verify(exactly=1) { store.reserve(any(),any(),any(),emptySet(),any(),match { !it.requireOpposition },any()) }
         verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
-        verify(exactly=1) { stats.incrementWin("guild:$a","hill") }
+        verify(exactly=1) { stats.recordWin(any(), "guild:$a", "hill", any()) }
         verify(exactly=0) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
     }
     @Test fun `opposition switch also frees progression from its opposition minimum`() {
@@ -100,7 +100,7 @@ class ProtectedRewardsIntegrationTest {
     @Test fun `failed durable reservation never issues rewards or statistics`() {
         every { store.reserve(any(),any(),any(),any(),any(),any(),any()) } throws java.sql.SQLException("disk")
         game()
-        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.incrementWin(any(),any()) }
+        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.recordWin(any(), any(), any(), any()) }
     }
     @Test fun `verified sink receives only winner contributors and suppresses legacy payouts`() {
         val sink=mockk<MatchProgressionSink>(relaxed=true)

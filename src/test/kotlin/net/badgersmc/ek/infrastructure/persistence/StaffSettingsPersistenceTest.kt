@@ -42,17 +42,60 @@ class StaffSettingsPersistenceTest {
         val file = file(); file.writeText("arenas: [invalid\n")
         assertThrows(Exception::class.java) { FileStaffSettingsStore(file).read() }
     }
-    @Test fun `timestamped wins survive restart deduplicate and do not invent legacy timestamps`() {
+    @Test fun `dated and all time counters commit together on a legacy baseline and replay exactly once`() {
         val ds = SQLiteDataSource().apply { url = "jdbc:sqlite:${File(directory, "stats.db")}" }
-        val repo = SqlStatsRepository(ds); repo.init(); val id = UUID.randomUUID(); val at = Instant.parse("2026-10-08T12:00:00Z")
-        repo.incrementWin("solo:old", "hill")
-        repo.recordTimedWin(id, "guild:new", "hill", at); repo.recordTimedWin(id, "guild:new", "hill", at)
+        SqlStatsRepository(ds).apply { init(); shutdown() }
+        ds.connection.use { c -> c.createStatement().use {
+            it.executeUpdate("INSERT INTO koth_stats(entity_key,koth_name,wins) VALUES('guild:winner','hill',4)")
+            it.executeUpdate("INSERT INTO koth_totals(entity_key,wins) VALUES('guild:winner',10)")
+        } }
+        val id = UUID.randomUUID()
+        val at = Instant.parse("2026-10-08T12:00:00Z")
         val window = LeaderboardWindow(at, at.plusSeconds(1))
-        assertEquals(mapOf("guild:new" to 1), repo.winsIn(window)); repo.shutdown()
-        val restarted = SqlStatsRepository(ds); restarted.init()
+        val repo = SqlStatsRepository(ds, familyResolver = { "capture" }).apply { init() }
+        assertTrue(repo.winsIn(window).isEmpty())
+        repo.recordWin(id, "guild:winner", "hill", at)
+        // Read a fresh repository BEFORE orderly shutdown: no later snapshot is required.
+        val restarted = SqlStatsRepository(ds, familyResolver = { "capture" }).apply { init() }
         try {
-            assertEquals(mapOf("guild:new" to 1), restarted.winsIn(window)); assertEquals(1, restarted.totalWins("solo:old"))
+            restarted.recordWin(id, "guild:winner", "hill", at)
+            restarted.recordWin(id, "guild:other", "other", at.plusSeconds(1))
+            assertEquals(mapOf("guild:winner" to 1), restarted.winsIn(window))
+            assertEquals(11, restarted.totalWins("guild:winner"))
+            assertEquals(5, restarted.familyWins("guild:winner", "capture"))
+            assertEquals(5, restarted.kothWins("guild:winner", "HILL"))
+            assertEquals(0, restarted.totalWins("guild:other"))
             assertTrue(restarted.winsIn(LeaderboardWindow(at.plusSeconds(1), at.plusSeconds(2))).isEmpty())
-        } finally { restarted.shutdown() }
+        } finally { restarted.shutdown(); repo.shutdown() }
+    }
+
+    @Test fun `aggregate failure rolls back journal counters and cache then same event can retry`() {
+        val ds = SQLiteDataSource().apply { url = "jdbc:sqlite:${File(directory, "rollback.db")}" }
+        val repo = SqlStatsRepository(ds, familyResolver = { "capture" }).apply { init() }
+        val id = UUID.randomUUID()
+        val at = Instant.EPOCH
+        val window = LeaderboardWindow(at, at.plusSeconds(1))
+        try {
+            ds.connection.use { c -> c.createStatement().use {
+                it.execute("CREATE TRIGGER fail_total BEFORE INSERT ON koth_totals BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+            } }
+            assertThrows(java.sql.SQLException::class.java) { repo.recordWin(id, "solo:test", "hill", at) }
+            assertTrue(repo.winsIn(window).isEmpty())
+            assertEquals(0, repo.totalWins("solo:test"))
+            assertEquals(0, repo.familyWins("solo:test", "capture"))
+            assertEquals(0, repo.kothWins("solo:test", "hill"))
+            ds.connection.use { c -> c.createStatement().use { st ->
+                for (table in listOf("koth_win_history", "koth_stats", "koth_family_stats", "koth_totals")) {
+                    st.executeQuery("SELECT COUNT(*) FROM $table").use { assertTrue(it.next()); assertEquals(0, it.getInt(1), table) }
+                }
+                st.execute("DROP TRIGGER fail_total")
+            } }
+            repo.recordWin(id, "solo:test", "hill", at)
+            repo.recordWin(id, "solo:test", "hill", at)
+            assertEquals(mapOf("solo:test" to 1), repo.winsIn(window))
+            assertEquals(1, repo.totalWins("solo:test"))
+            assertEquals(1, repo.familyWins("solo:test", "capture"))
+            assertEquals(1, repo.kothWins("solo:test", "hill"))
+        } finally { repo.shutdown() }
     }
 }

@@ -182,7 +182,7 @@ class KothFairnessIntegrationTest {
         assertNull(service.activeEvent)
         verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Capper diamond 1") }
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), "give Idle diamond 1") }
-        verify(exactly = 1) { stats.incrementWin("guild:$guild", "capture") }
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
     }
     @Test fun `minimum participating teams withholds reward and win credit`() {
         val service = service(minimumTeams = 2)
@@ -190,7 +190,7 @@ class KothFairnessIntegrationTest {
         service.tick(); service.tick()
         assertNull(service.activeEvent)
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
-        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
         // The side that held the point is told why it did not win.
         verify(atLeast = 1) { capper.sendMessage(Component.text("koth.no_winner_sides")) }
         verify(exactly = 0) { capper.sendMessage(Component.text("koth.no_winner")) }
@@ -418,17 +418,17 @@ class KothFairnessIntegrationTest {
 
     @Test fun `with allies-help on an allied guild on the point helps the holder win`() {
         assertFalse(allyJoins(alliesHelp = true, allied = true))
-        verify(exactly = 1) { stats.incrementWin("guild:$guild", "capture") }
-        verify(exactly = 0) { stats.incrementWin(match { it != "guild:$guild" }, any()) }
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
+        verify(exactly = 0) { stats.recordWin(any(), match { it != "guild:$guild" }, any(), any()) }
     }
 
     @Test fun `with allies-help off an allied guild contests the holder`() {
         assertTrue(allyJoins(alliesHelp = false, allied = true))
-        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
     }
 
     @Test fun `allies-help does not stop a guild that is not allied from contesting`() {
         assertTrue(allyJoins(alliesHelp = true, allied = false))
-        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
     }
 }

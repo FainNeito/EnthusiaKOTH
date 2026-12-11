@@ -708,10 +708,8 @@ class KothService(
                 }
                 runCompletionStep(event, "capture victory sound") { playCaptureSound(event, CaptureCue.WIN) }
                 if (!event.isPrivateTest) {
-                    runCompletionStep(event, "timestamped win") { stats.recordTimedWin(event.id, winner.storageKey(), event.arena.id, clock.instant()) }
                     runCompletionStep(event, "statistics update") {
-                        stats.incrementWin(winner.storageKey(), event.arena.id)
-                        stats.save()
+                        stats.recordWin(event.id, winner.storageKey(), event.arena.id, clock.instant())
                     }
                     runCompletionStep(event, "reward execution") {
                         if (frozenProgression?.enabled != true) executeRewards(event, winner)

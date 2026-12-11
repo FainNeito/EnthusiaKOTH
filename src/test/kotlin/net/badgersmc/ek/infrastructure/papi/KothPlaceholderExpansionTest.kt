@@ -47,6 +47,21 @@ class KothPlaceholderExpansionTest {
         assertEquals("0.0", papi.onPlaceholderRequest(null, "current_capture_progress"))
         assertEquals("120", papi.onPlaceholderRequest(null, "current_capture_secondsleft"))
     }
+    @Test fun `guild wins placeholder only resolves an unambiguous membership`() {
+        val a = UUID.randomUUID(); val b = UUID.randomUUID()
+        val player = mockk<Player>(); every { player.uniqueId } returns owner
+        val service = mockk<KothService>(); every { service.activeEvent } returns null
+        val guilds = mockk<LumaGuildsAdapter>(); val stats = mockk<SqlStatsRepository>()
+        val papi = KothPlaceholderExpansion(service, mockk(relaxed = true), stats, guilds, { emptyMap() }, Clock.fixed(now, ZoneOffset.UTC))
+        every { guilds.playerGuildIds(owner) } returns emptySet()
+        assertEquals("0", papi.onPlaceholderRequest(player, "guild_wins"))
+        every { guilds.playerGuildIds(owner) } returns linkedSetOf(b, a)
+        assertEquals("0", papi.onPlaceholderRequest(player, "guild_wins"))
+        every { guilds.playerGuildIds(owner) } returns setOf(a)
+        every { stats.totalWins("guild:$a") } returns 5
+        assertEquals("5", papi.onPlaceholderRequest(player, "guild_wins"))
+    }
+
     @Test fun `timed score modes have no capture countdown`() {
         for (family in listOf("score", "moving", "conquest")) {
             val papi = expansion(event(family))

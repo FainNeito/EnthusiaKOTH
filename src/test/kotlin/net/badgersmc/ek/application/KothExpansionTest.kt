@@ -76,13 +76,13 @@ class KothExpansionTest {
         s.tick(); assertNotNull(s.activeEvent)
         now = now.plusSeconds(60); s.tick(); assertNull(s.activeEvent)
         assertEquals(guild.id, messages.last().snapshot.winner?.id)
-        verify { stats.recordTimedWin(any(), guild.storageKey(), "a", now) }
+        verify { stats.recordWin(any(), guild.storageKey(), "a", now) }
     }
     @Test fun `ties and zero scores have no winner or timestamped win`() {
         val s = service(); s.startEvent(arena("a")); s.activeEvent!!.scores[guild] = 2.0
         s.activeEvent!!.scores[TeamId(TeamMode.GUILD, UUID.randomUUID())] = 2.0
         now = now.plusSeconds(60); s.tick(); assertNull(messages.last().snapshot.winner)
-        verify(exactly = 0) { stats.recordTimedWin(any(), any(), any(), any()) }
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
         verify(exactly = 1) { discord.sendNoWinner(any(), "A") }
         verify(exactly = 0) { discord.sendCapture(any(), any(), any(), any()) }
     }

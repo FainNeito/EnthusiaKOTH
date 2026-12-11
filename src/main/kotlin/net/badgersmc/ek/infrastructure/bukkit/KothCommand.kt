@@ -684,11 +684,15 @@ class KothCommand(
             if (sender == player) lang.msg("command.error.stats_solo_self", "wins" to wins.toString())
             else lang.msg("command.error.stats_solo_other", "player" to player.name, "wins" to wins.toString()),
         )
-        // Guild wins belong to the guild, not to one member, so they are counted on a line of their own.
-        val guildId = runCatching { guilds.playerGuildId(player) }.getOrNull() ?: return
-        val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
-        val guildName = runCatching { guilds.guildName(guildId) }.getOrNull() ?: guildId.toString().take(8)
-        sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
+        // A member can belong to more than one guild. Never pick one by iteration order.
+        val guildIds = runCatching { guilds.playerGuildIds(player.uniqueId) }.getOrDefault(emptySet())
+        val namedGuilds = guildIds.map { id ->
+            id to (runCatching { guilds.guildName(id) }.getOrNull() ?: id.toString().take(8))
+        }.sortedWith(compareBy({ it.second.lowercase() }, { it.first }))
+        for ((guildId, guildName) in namedGuilds) {
+            val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
+            sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
+        }
     }
 
     private data class ParsedStartOptions(val tier: StartTier?, val teamMode: TeamMode)

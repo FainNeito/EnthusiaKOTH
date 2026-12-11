@@ -27,7 +27,7 @@ class PlaceholderResolver(
     private val guildName: (UUID) -> String?,
     private val arenaState: ((String, UUID?) -> ActivePlaceholderState?)? = null,
     private val arenaName: (String) -> String = { it },
-    /** The player's guild, for guild_wins; null when they have none. */
+    /** The player's guild, for guild_wins; null unless they have exactly one. */
     private val playerGuild: (UUID) -> UUID? = { null },
 ) {
     fun resolve(playerId: UUID?, rawParams: String): String {
