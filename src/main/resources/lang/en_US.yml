@@ -46,8 +46,9 @@ command:
     already_active: "<error_prefix><color:#ffd0c6>A KOTH is already active!"
     locked: "<error_prefix><color:#ffd0c6>Cannot start KOTH — check lock state."
     no_active: "<error_prefix><color:#ffd0c6>No active KOTH."
-    stats_self: "<prefix><color:#fff6e0>You have won <color:#ffcf1f><wins> <color:#fff6e0>KOTHs."
-    stats_other: "<prefix><color:#ffcf1f><player> <color:#fff6e0>has won <color:#ffcf1f><wins> <color:#fff6e0>KOTHs."
+    stats_solo_self: "<prefix><color:#fff6e0>You have won <color:#ffcf1f><wins> <color:#fff6e0>solo KOTHs."
+    stats_solo_other: "<prefix><color:#ffcf1f><player> <color:#fff6e0>has won <color:#ffcf1f><wins> <color:#fff6e0>solo KOTHs."
+    stats_guild: "<prefix><color:#fff6e0>Guild <color:#ffcf1f><guild> <color:#fff6e0>has won <color:#ffcf1f><wins> <color:#fff6e0>KOTHs."
     flare_given: "<prefix><color:#fff6e0>Gave <color:#ffcf1f><player> <amount> <color:#ffcf1f><koth> <color:#fff6e0>KOTH flares."
     flare_received: "<prefix><color:#fff6e0>You received <amount> <color:#ffcf1f><koth> <color:#fff6e0>KOTH flares!"
     reloaded: "<prefix><color:#fff6e0>Configuration reloaded."
@@ -93,6 +94,9 @@ command:
 
   gui:
     title: "<shadow:#000000:1><color:#ffcf1f><bold>KOTH arenas"
+    empty: "<color:#fff6e0>No arenas available"
+    previous: "<color:#ffcf1f>Previous page"
+    next: "<color:#ffcf1f>Next page"
     item_name_active: "<color:#ffcf1f><id> <color:#fff6e0>- <color:#ffcf1f>Running"
     item_name_inactive: "<color:#fff6e0><id>"
     lore_holding: "<color:#fff6e0>Holding: <color:#fff6e0><capper>"
@@ -154,7 +158,7 @@ koth:
   no_winner_sides: "<prefix><color:#fff6e0><captured> held <color:#ffcf1f><koth_name><color:#fff6e0>, but not enough sides took part, so there is no winner this time."
   no_winner_unverified: "<prefix><color:#fff6e0><captured> held <color:#ffcf1f><koth_name><color:#fff6e0>, but the win could not be verified, so there is no winner this time. Staff can review it."
   no_winner: "<prefix><color:#ff8f82>The <color:#ffcf1f><koth_name><color:#ff8f82> KOTH ended without a winner."
-  warning_minutes: "<prefix><color:#fff6e0><koth_name> <color:#fff6e0>starts in <minutes> minutes!"
+  warning_starts_in: "<prefix><color:#fff6e0><koth_name> <color:#fff6e0>starts in <when>!"
   rising: "<prefix><color:#fff6e0>The <koth_name> <color:#fff6e0>arena is rising from its ruins. The KOTH begins in <color:#ffcf1f><seconds>s</color>."
   rising_actionbar: "<koth_name> <color:#fff6e0>is rising. The KOTH begins in <color:#ffcf1f><seconds>s"
   live_title: "<koth_name>"
@@ -251,8 +255,8 @@ flare:
   started_broadcast: "<prefix><color:#ffcf1f><player> <color:#fff6e0>started the <color:#ffcf1f><koth> <color:#fff6e0>KOTH with a flare! Go to <color:#ffcf1f><location><color:#fff6e0>!"
 
 bossbar:
-  format_with_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>|<color:#ffcf1f><capper><contested> <color:#ffcf1f>|<color:#ffcf1f><time>"
-  format_no_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>|<color:#ffcf1f><time>"
+  format_with_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>| <color:#ffcf1f><capper><contested> <color:#ffcf1f>| <color:#ffcf1f><time>"
+  format_no_capper: "<shadow:#000000:1><color:#ffcf1f><bold><koth_name></bold> <color:#ffcf1f>| <color:#ffcf1f><time>"
   contested: "<shadow:#000000:1><color:#fff6e0> ⚔"
 
 progress_bar:
@@ -301,6 +305,10 @@ setup:
   adjust-minute: "<color:#fff6e0>Left-click: +1 minute. Right-click: -1 minute."
   adjust-capture: "<color:#fff6e0>Left-click: +15s. Right-click: -15s."
   adjust-radius: "<color:#fff6e0>Left-click: +1 block. Right-click: -1 block."
+  shape: "<color:#ffcf1f>Capture shape: <color:#fff6e0><value>"
+  shape-hint: "<color:#fff6e0>Click to switch between Square and Circle, to match the build."
+  allies: "<color:#ffcf1f>Allies help each other: <color:#fff6e0><value>"
+  allies-hint: "<color:#fff6e0>On: allied guilds share the point and don't contest each other. Click to switch."
   inventory: "<color:#ffcf1f>Keep inventory on death: <color:#fff6e0><value>"
   inventory-hint: "<color:#fff6e0>Click to switch on or off."
   experience: "<color:#ffcf1f>Keep XP on death: <color:#fff6e0><value>"

@@ -99,7 +99,7 @@ class StartService(
 
     private fun startFlare(request: StartRequest, arena: KothArena, cfg: EnthusiaKothConfig): StartResult {
         if (!cfg.flares.enabled) return StartResult.Rejected(StartFailure.FEATURE_DISABLED)
-        if (!request.actor.canUseFlare) return StartResult.Rejected(StartFailure.NO_PERMISSION)
+        if (!request.actor.canUseFlare || !request.actor.hasStartTier) return StartResult.Rejected(StartFailure.NO_PERMISSION)
         if (!cfg.locks.state.allows(EventKind.FLARE)) return StartResult.Rejected(StartFailure.LOCKED)
         if (arenaConflict?.invoke(arena) ?: hasConflictingEvent()) return StartResult.Rejected(StartFailure.ALREADY_ACTIVE)
         return guardedPlayerStart(request, cfg) { attemptStart(arena, EventKind.FLARE, 0, null, request.teamMode) }
@@ -113,7 +113,7 @@ class StartService(
         // Permission grants access to a tier; it must never silently select the more expensive tier.
         val tier = request.tier ?: StartTier.BASIC
         val permitted = when (tier) {
-            StartTier.BASIC -> request.actor.canStartBasic || request.actor.canStartAdvanced
+            StartTier.BASIC -> request.actor.hasStartTier
             StartTier.ADVANCED -> request.actor.canStartAdvanced
         }
         if (!permitted) return StartResult.Rejected(StartFailure.NO_PERMISSION)
@@ -286,7 +286,9 @@ data class StartActor(
     val canStartBasic: Boolean = false,
     val canStartAdvanced: Boolean = false,
     val canUseFlare: Boolean = false,
-)
+) {
+    val hasStartTier: Boolean get() = canStartBasic || canStartAdvanced
+}
 
 enum class StartSource { PLAYER_COMMAND, GUI, FLARE, ADMIN_COMMAND, CONSOLE }
 enum class StartTier { BASIC, ADVANCED }

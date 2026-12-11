@@ -34,7 +34,7 @@ class ObjectiveMarkerServiceTest {
 
     @Test
     fun `moving objective marker outlines the square capture area`() {
-        val points = ObjectiveMarkerService.movingSquarePoints(10.0, 65.0, -4.0, half = 5.0)
+        val points = ObjectiveMarkerService.movingOutlinePoints(10.0, 65.0, -4.0, half = 5.0)
 
         assertEquals(80, points.size)
         points.forEach { point ->

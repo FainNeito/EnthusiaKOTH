@@ -3,6 +3,9 @@ config-version: 8
 # Disabled until TEST acceptance. Enabling requires the alliance-capable LumaGuilds API.
 reward-protection:
   enabled: false
+  # False lets a team that held the point unopposed still win and get its rewards,
+  # and the win also counts for progression. True withholds unopposed wins.
+  require-opposition: true
   minimum-opposition-seconds: 30
   minimum-account-age-days: 7
   minimum-playtime-minutes: 120
@@ -274,18 +277,22 @@ arenas:
     protected-region:
       corner-1: { x: -32.0, y: -64.0, z: -32.0 }
       corner-2: { x: 32.0, y: 320.0, z: 32.0 }
-    # The capture area is the square the outline draws: radius blocks from the centre to each side, corners included.
+    # The capture area is the shape the outline draws, reaching radius blocks out from the centre.
+    # capture-shape: "square" (corners included) or "circle". Pick the one that matches the arena's build.
     radius: 5.0
+    capture-shape: "square"
     duration-seconds: 900
     capture-seconds: 120
     leave-behavior: "RESET"
     decay-per-second: 1.0
     ignore-factions: false
     contest-when-multiple-cappers: true
+    # true: allied guilds on the point fight as one side. They don't contest each other, an ally's presence keeps
+    # the holder's capture going, and only the guild that holds the point wins. false: allies contest like anyone else.
+    allies-help: false
     flares-must-be-placed-on-cap: true
     schedule: []
-    rewards:
-      - "bank 500"
+    rewards: []
     chanced-rewards:
       "20.0": "bank 50"
   moving:
@@ -325,16 +332,21 @@ arenas:
       2: 1.5
       3: 2.0
 
+# Raw gold per win. Guild wins deposit into the guild bank; solo wins go to the player's balance.
+# Keep-inventory arenas use keep-inventory unless they set their own reward-family.
 rewards:
   capture:
     solo-vault-money: 0.0
-    guild-vault-money: 0.0
+    guild-vault-money: 500.0
+  keep-inventory:
+    solo-vault-money: 0.0
+    guild-vault-money: 250.0
   moving:
     solo-vault-money: 0.0
-    guild-vault-money: 0.0
+    guild-vault-money: 750.0
   conquest:
     solo-vault-money: 0.0
-    guild-vault-money: 0.0
+    guild-vault-money: 1000.0
 
 # Concurrent public events require nonoverlapping native arenas; private tests remain exclusive.
 events:

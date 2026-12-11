@@ -64,16 +64,26 @@ class ArenaNameRendererTest {
             "capper" to "FainNoir", "contested" to service.msg("bossbar.contested"), "time" to "1m 45s")
         assertTrue(plain.serialize(result).contains("Summit 🏆"))
         assertFalse(plain.serialize(result).contains("TextComponent"))
+        // Each separator has a space after it, so the capper and the time don't run into the bar.
+        assertTrue(plain.serialize(result).contains("| FainNoir"))
+        assertTrue(plain.serialize(result).contains("| 1m 45s"))
+        assertTrue(plain.serialize(service.arenaMsg("bossbar.format_no_capper", "koth_name" to "Summit".arenaComponent(), "time" to "2m 0s"))
+            .endsWith("| 2m 0s"))
         val rendered = leaves(result)
         assertEquals(TextColor.color(0xFF5555), rendered.first { it.first.contains("Summit") }.second.color())
         // The time keeps the studio gold from the bossbar template rather than inheriting the arena name colour.
         assertEquals(TextColor.color(0xFFCF1F), rendered.first { it.first.contains("1m 45s") }.second.color())
     }
     @Test fun `scheduled warning renders a formatted name using the real language service`() {
-        val result = lang().arenaMsg("koth.warning_minutes", "koth_name" to "&#FFAA00Summit 🏆".arenaComponent(), "minutes" to "5")
+        val result = lang().arenaMsg("koth.warning_starts_in", "koth_name" to "&#FFAA00Summit 🏆".arenaComponent(),
+            "when" to net.badgersmc.ek.application.ScheduleService.startsIn(5))
         assertTrue(plain.serialize(result).contains("Summit 🏆"))
         assertFalse(plain.serialize(result).contains("TextComponent"))
-        assertTrue(plain.serialize(result).contains("5 minutes"))
+        assertTrue(plain.serialize(result).contains("starts in 5 minutes!"))
+        // One minute reads naturally rather than "1 minutes".
+        val one = lang().arenaMsg("koth.warning_starts_in", "koth_name" to "Summit".arenaComponent(),
+            "when" to net.badgersmc.ek.application.ScheduleService.startsIn(1))
+        assertTrue(plain.serialize(one).contains("starts in 1 minute!"))
     }
     @Test fun `flare interpolation and scoreboard serialization preserve boundaries`() {
         val result = "&aFlare: {KOTH} / Ready".withArenaName("&#12ABEF&lSummit 🏆")

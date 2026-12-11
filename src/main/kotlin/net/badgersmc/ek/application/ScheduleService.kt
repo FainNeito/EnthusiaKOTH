@@ -21,6 +21,8 @@ data class ScheduledOccurrence(
     val teamMode: TeamMode = TeamMode.SOLO,
 )
 
+private data class ScheduleArena(val id: String, val family: String, val ignoreFactions: Boolean, val schedule: List<String>)
+
 class ScheduleService(
     private val cfgLoader: () -> EnthusiaKothConfig,
     private val kothService: KothService,
@@ -33,7 +35,11 @@ class ScheduleService(
     private val discordWarningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
 ) {
     companion object {
+        /** "1 minute" or "N minutes", for the pre-start warning. */
+        fun startsIn(minutes: Int): String = if (minutes == 1) "1 minute" else "$minutes minutes"
+
         internal val MAX_CATCH_UP: Duration = Duration.ofMinutes(10)
+        private const val WAIT_WORLD = "wait-world:"
         private val CLAIM_RETENTION: Duration = Duration.ofDays(3)
 
         internal fun parseScheduleTime(value: String): LocalTime? {
@@ -54,6 +60,7 @@ class ScheduleService(
         val cfg = cfgLoader()
         val previous = stateStore.lastEvaluation()
         if (!cfg.schedule.enabled) {
+            stateStore.pendingClaims(WAIT_WORLD).keys.forEach(stateStore::release)
             stateStore.setLastEvaluation(now)
             return
         }
@@ -69,9 +76,10 @@ class ScheduleService(
         val discordMinutes = discordWarningMinutes().coerceAtLeast(0)
         val discordWarningSeconds = discordMinutes.toLong() * 60L
         val warningHorizon = maxOf(warningSeconds.toLong(), discordWarningSeconds)
-        val occurrences = occurrencesBetween(from, now.plusSeconds(warningHorizon), cfg)
+        val loaded = arenas()
+        val occurrences = occurrencesBetween(from, now.plusSeconds(warningHorizon), cfg, loaded)
 
-        val warned = occurrences.filter { BlitzRound.parse(it.id)?.isFirst != false }
+        val warned = occurrences.filter { it.arenaId in loaded && it.instant.isAfter(now) && BlitzRound.parse(it.id)?.isFirst != false }
         if (warningSeconds > 0) {
             warned.forEach { occurrence ->
                 val warningAt = occurrence.instant.minusSeconds(warningSeconds.toLong())
@@ -102,67 +110,32 @@ class ScheduleService(
             }
         }
 
-        val due = occurrences
-            .filter { it.instant.isAfter(from) && !it.instant.isAfter(now) }
-            .plus(recoverablePendingOccurrences(cfg))
+        // Durable metadata wins if a restart re-evaluates this slot after an administrator edited its arena.
+        val due = recoverablePendingOccurrences(cfg)
+            .plus(readyWorldWaits(now, cfg, loaded))
+            .plus(occurrences.filter { it.instant.isAfter(from) && !it.instant.isAfter(now) })
             .distinctBy { it.id }
             .sortedWith(compareBy<ScheduledOccurrence> { it.instant }.thenBy { it.id })
 
         var retryCursor: Instant? = null
         due.forEach { occurrence ->
-            val claim = "start:${occurrence.id}"
-            val claimStatus = stateStore.claimStatus(claim)
-            val recoveringPending = claimStatus == ScheduleClaimStatus.PENDING
-            when (claimStatus) {
-                ScheduleClaimStatus.COMMITTED -> return@forEach
-                ScheduleClaimStatus.PENDING -> Unit
-                null -> if (!stateStore.claim(claim, occurrence.instant, occurrence.arenaId, occurrence.teamMode)) return@forEach
-            }
-
-            val arena = arenas()[occurrence.arenaId]
+            val arena = loaded[occurrence.arenaId]
             if (arena == null) {
-                logger("Scheduled occurrence ${occurrence.id} references missing arena '${occurrence.arenaId}'; removing its pending claim")
-                if (stateStore.release(claim)) {
-                    retryCursor = earlierRetryCursor(retryCursor, occurrence.instant)
-                } else {
-                    logger("Scheduled occurrence ${occurrence.id} could not release its pending claim; restart recovery will keep it recoverable")
+                // A late world is not a failed queue write. Persist the original slot once and keep the
+                // normal evaluation cursor moving so unrelated starts and warnings are not replayed.
+                val start = "start:${occurrence.id}"
+                if (stateStore.claimStatus(start) == ScheduleClaimStatus.COMMITTED) return@forEach
+                if (cfg.arenas[occurrence.arenaId]?.enabled == true && !worldWaitExpired(occurrence, now, cfg)) {
+                    val wait = WAIT_WORLD + occurrence.id
+                    if (stateStore.claimStatus(wait) == null &&
+                        !stateStore.claim(wait, occurrence.instant, occurrence.arenaId, occurrence.teamMode)
+                    ) retryCursor = earlierRetryCursor(retryCursor, occurrence.instant)
+                } else if (stateStore.claimStatus(start) == ScheduleClaimStatus.PENDING) {
+                    // Existing transaction from an earlier run whose arena was removed or never loaded.
+                    stateStore.release(start)
                 }
-                return@forEach
-            }
-
-            val queued = try {
-                kothService.queueStart(
-                    arena,
-                    EventKind.SCHEDULED,
-                    occurrence.instant,
-                    occurrence.teamMode,
-                    occurrence.id,
-                )
-            } catch (error: Throwable) {
-                logger("Scheduled occurrence ${occurrence.id} threw before its durable queue write completed: ${error.message}")
-                false
-            }
-
-            if (queued) {
-                if (!stateStore.commit(claim)) {
-                    logger(
-                        "Scheduled occurrence ${occurrence.id} is durably queued but its claim could not be committed; " +
-                            "queue activation will wait while pending-claim recovery reconciles it",
-                    )
-                }
-            } else if (recoveringPending) {
-                logger(
-                    "Recovered scheduled occurrence ${occurrence.id} was not durably queued; " +
-                        "its pending durable claim is retained for retry until handoff succeeds or is explicitly cancelled",
-                )
-            } else if (stateStore.release(claim)) {
+            } else if (!handOff(occurrence, arena) && stateStore.claimStatus(WAIT_WORLD + occurrence.id) == null) {
                 retryCursor = earlierRetryCursor(retryCursor, occurrence.instant)
-                logger("Scheduled occurrence ${occurrence.id} was not durably queued; its claim was released for retry")
-            } else {
-                logger(
-                    "Scheduled occurrence ${occurrence.id} was not durably queued and its claim release also failed; " +
-                        "the pending durable claim will be recovered after restart without duplicating the occurrence",
-                )
             }
         }
 
@@ -171,6 +144,87 @@ class ScheduleService(
             .mapTo(mutableSetOf()) { occurrenceId -> "start:$occurrenceId" }
         stateStore.prune(now.minus(CLAIM_RETENTION), protectedStartClaims)
         kothService.processQueue()
+    }
+
+    /** World-load refresh only reconciles observed dues for the arenas just registered. No global rewind or warnings. */
+    fun onArenasLoaded(ids: Set<String>) {
+        val cfg = cfgLoader()
+        if (!cfg.schedule.enabled || ids.isEmpty()) return
+        val loaded = arenas()
+        readyWorldWaits(clock.instant(), cfg, loaded, ids)
+            .sortedWith(compareBy<ScheduledOccurrence> { it.instant }.thenBy { it.id })
+            .forEach { handOff(it, loaded.getValue(it.arenaId)) }
+    }
+
+    private fun worldWaitExpired(occurrence: ScheduledOccurrence, now: Instant, cfg: EnthusiaKothConfig): Boolean =
+        occurrence.instant.isBefore(now.minus(MAX_CATCH_UP)) ||
+            (BlitzRound.parse(occurrence.id) != null && !now.isBefore(occurrence.instant.plusSeconds(cfg.schedule.blitz.slotSeconds)))
+
+    private fun readyWorldWaits(
+        now: Instant, cfg: EnthusiaKothConfig, loaded: Map<String, KothArena>, only: Set<String>? = null,
+    ): List<ScheduledOccurrence> = stateStore.pendingClaims(WAIT_WORLD).mapNotNull { (key, row) ->
+        val arenaId = row.arenaId ?: return@mapNotNull null
+        if (only != null && arenaId !in only) return@mapNotNull null
+        val occurrence = ScheduledOccurrence(key.removePrefix(WAIT_WORLD), arenaId, row.occurrence, row.teamMode ?: return@mapNotNull null)
+        when {
+            cfg.arenas[arenaId]?.enabled != true || worldWaitExpired(occurrence, now, cfg) ||
+                stateStore.claimStatus("start:${occurrence.id}") == ScheduleClaimStatus.COMMITTED -> {
+                stateStore.release(key)
+                null
+            }
+            arenaId in loaded && !occurrence.instant.isAfter(now) -> occurrence
+            else -> null
+        }
+    }
+
+    /** True when no evaluation-cursor retry is required; the start: row is the queue's activation fence. */
+    private fun handOff(occurrence: ScheduledOccurrence, arena: KothArena): Boolean {
+        val claim = "start:${occurrence.id}"
+        val status = stateStore.claimStatus(claim)
+        val recoveringPending = status == ScheduleClaimStatus.PENDING
+        when (status) {
+            ScheduleClaimStatus.COMMITTED -> return true
+            ScheduleClaimStatus.PENDING -> Unit
+            null -> if (!stateStore.claim(claim, occurrence.instant, occurrence.arenaId, occurrence.teamMode)) return false
+        }
+        val queued = try {
+            kothService.queueStart(
+                arena,
+                EventKind.SCHEDULED,
+                occurrence.instant,
+                occurrence.teamMode,
+                occurrence.id,
+            )
+        } catch (error: Throwable) {
+            logger("Scheduled occurrence ${occurrence.id} threw before its durable queue write completed: ${error.message}")
+            false
+        }
+
+        if (queued) {
+            if (!stateStore.commit(claim)) {
+                logger(
+                    "Scheduled occurrence ${occurrence.id} is durably queued but its claim could not be committed; " +
+                        "queue activation will wait while pending-claim recovery reconciles it",
+                )
+            }
+        } else if (recoveringPending) {
+            logger(
+                "Recovered scheduled occurrence ${occurrence.id} was not durably queued; " +
+                    "its pending durable claim is retained for retry until handoff succeeds or is explicitly cancelled",
+            )
+        } else if (stateStore.release(claim)) {
+            logger("Scheduled occurrence ${occurrence.id} was not durably queued; its claim was released for retry")
+            return false
+        } else {
+            logger(
+                "Scheduled occurrence ${occurrence.id} was not durably queued and its claim release also failed; " +
+                    "the pending durable claim will be recovered after restart without duplicating the occurrence",
+            )
+        }
+        if (queued && stateStore.claimStatus(claim) == ScheduleClaimStatus.COMMITTED &&
+            stateStore.claimStatus(WAIT_WORLD + occurrence.id) != null
+        ) stateStore.release(WAIT_WORLD + occurrence.id)
+        return true
     }
 
     private fun recoverablePendingOccurrences(cfg: EnthusiaKothConfig): List<ScheduledOccurrence> =
@@ -225,9 +279,10 @@ class ScheduleService(
         val cfg = cfgLoader()
         if (!cfg.schedule.enabled) return emptyList()
         val result = mutableListOf<ScheduledOccurrence>()
-        addArenaOccurrences(date, cfg.schedule.zone, result)
-        addLegacyOccurrences(date, cfg.schedule.zone, cfg, result)
-        addBlitzOccurrences(date, cfg.schedule.zone, cfg, result)
+        val roster = scheduleRoster(cfg, arenas())
+        addArenaOccurrences(date, cfg.schedule.zone, result, roster)
+        addLegacyOccurrences(date, cfg.schedule.zone, cfg, result, roster)
+        addBlitzOccurrences(date, cfg.schedule.zone, cfg, result, roster)
         return result.sortedWith(compareBy<ScheduledOccurrence> { it.instant }.thenBy { it.id })
     }
 
@@ -256,11 +311,12 @@ class ScheduleService(
         val startDate = from.atZone(zone).toLocalDate().minusDays(1 + blitzSpanDays)
         val endDate = to.atZone(zone).toLocalDate().plusDays(1)
         val result = mutableListOf<ScheduledOccurrence>()
+        val roster = scheduleRoster(cfg, candidates)
         var date = startDate
         while (!date.isAfter(endDate)) {
-            addArenaOccurrences(date, zone, result, candidates.values)
-            addLegacyOccurrences(date, zone, cfg, result, candidates.values)
-            addBlitzOccurrences(date, zone, cfg, result, candidates.values)
+            addArenaOccurrences(date, zone, result, roster)
+            addLegacyOccurrences(date, zone, cfg, result, roster)
+            addBlitzOccurrences(date, zone, cfg, result, roster)
             date = date.plusDays(1)
         }
         val warningSeconds = maxOf(
@@ -270,11 +326,19 @@ class ScheduleService(
         return result.filter { !it.instant.isBefore(from.minusSeconds(warningSeconds)) && !it.instant.isAfter(to) }
     }
 
+    /** A Bukkit world is required to start an event, not to decide which arena owns a slot. */
+    private fun scheduleRoster(cfg: EnthusiaKothConfig, loaded: Map<String, KothArena>): Collection<ScheduleArena> =
+        buildMap {
+            cfg.arenas.forEach { (id, a) -> if (a.enabled) put(id, ScheduleArena(id, a.family, a.ignoreFactions, a.schedule)) }
+            // The preview may supply edited schedule values for an already loaded arena.
+            loaded.forEach { (id, a) -> if (cfg.arenas[id]?.enabled != false) put(id, ScheduleArena(id, a.family, a.ignoreFactions, a.schedule)) }
+        }.values
+
     private fun addArenaOccurrences(
         date: LocalDate,
         zone: ZoneId,
         result: MutableList<ScheduledOccurrence>,
-        candidates: Collection<KothArena> = arenas().values,
+        candidates: Collection<ScheduleArena>,
     ) {
         candidates.sortedBy { it.id }.forEach { arena ->
             arena.schedule.forEachIndexed { index, configured ->
@@ -295,7 +359,7 @@ class ScheduleService(
         zone: ZoneId,
         cfg: EnthusiaKothConfig,
         result: MutableList<ScheduledOccurrence>,
-        candidates: Collection<KothArena> = arenas().values,
+        candidates: Collection<ScheduleArena>,
     ) {
         val order = dailyOrder(date, candidates)
         if (order.isEmpty()) return
@@ -317,13 +381,13 @@ class ScheduleService(
         zone: ZoneId,
         cfg: EnthusiaKothConfig,
         result: MutableList<ScheduledOccurrence>,
-        candidates: Collection<KothArena> = arenas().values,
+        candidates: Collection<ScheduleArena>,
     ) {
         val blitz = cfg.schedule.blitz
         if (!blitz.enabled || date.dayOfWeek !in blitz.days) return
         blitz.startTimes.forEachIndexed { index, configured ->
             val time = parseOrLog("blitz:$index", configured) ?: return@forEachIndexed
-            val order = BlitzRound.rotation(blitz, candidates, date, index)
+            val order = BlitzRound.rotationBy(blitz, candidates, date, index, ScheduleArena::id)
             if (order.isEmpty()) return@forEachIndexed
             val first = ZonedDateTime.of(date, time, zone).toInstant()
             repeat(blitz.rounds) { offset ->
@@ -355,14 +419,14 @@ class ScheduleService(
         return blitzRounds(BlitzRound.parse(upcoming.id)!!)
     }
 
-    private fun scheduledTeamMode(arena: KothArena, date: LocalDate, index: Int, configured: String): TeamMode {
+    private fun scheduledTeamMode(arena: ScheduleArena, date: LocalDate, index: Int, configured: String): TeamMode {
         if (arena.ignoreFactions) return TeamMode.SOLO
         if (arena.family.equals("conquest", ignoreCase = true)) return TeamMode.GUILD
         val stableKey = "${date.toEpochDay()}:${arena.id}:$index:$configured"
         return if (Math.floorMod(stableKey.hashCode(), 2) == 0) TeamMode.SOLO else TeamMode.GUILD
     }
 
-    private fun dailyOrder(date: LocalDate, available: Collection<KothArena> = arenas().values): List<KothArena> {
+    private fun dailyOrder(date: LocalDate, available: Collection<ScheduleArena>): List<ScheduleArena> {
         val candidates = available.filter { it.schedule.isEmpty() }.sortedBy { it.id }
         if (candidates.isEmpty()) return emptyList()
         val shift = Math.floorMod(date.toEpochDay(), candidates.size.toLong()).toInt()

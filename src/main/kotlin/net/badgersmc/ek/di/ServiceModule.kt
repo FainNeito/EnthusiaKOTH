@@ -138,6 +138,22 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         kothService.processQueue()
     }
 
+    /**
+     * Adds arenas whose world has loaded since the config was read, leaving loaded arenas and any running KOTH alone,
+     * and finishes restoring any of them that a crash left built. Returns the arenas added.
+     */
+    fun addLateArenas(): Set<String> {
+        val added = configLoader.loadArenas().filterKeys { it !in _arenas }
+        if (added.isEmpty()) return emptySet()
+        _arenas = _arenas + added
+        registerArenaIdentities()
+        arenaBuildService.recover(only = added.keys)
+        scheduleService.onArenasLoaded(added.keys)
+        hologramService.reload()
+        kothService.processQueue()
+        return added.keys
+    }
+
     private fun plainSetupBusy() = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
         .serialize(langService.msg("setup.error.busy"))
 
@@ -263,6 +279,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         cfgLoader = { config() },
         stats = statsRepository,
         protectionStore = net.badgersmc.ek.infrastructure.persistence.SqlRewardProtectionStore(dataSource).also { it.init() },
+        legacyRewards = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(dataSource).also { it.init() },
         progressionSink = progressionStore,
         progressionPolicy = progressionSettings::policy,
         rewardedStartIssues = ::rewardedStartIssues,
@@ -373,15 +390,14 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         stateStore = operationalState,
         clock = clock,
         warningSink = { arenaId, minutes ->
-            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { player ->
-                player.sendMessage(
-                    langService.arenaMsg(
-                        "koth.warning_minutes",
-                        "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
-                        "minutes" to minutes.toString(),
-                    ),
-                )
-            }
+            val warning = langService.arenaMsg(
+                "koth.warning_starts_in",
+                "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
+                "when" to ScheduleService.startsIn(minutes),
+            )
+            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(warning) }
+            // Like the start and winner announcements, the warning also shows in the console log.
+            Bukkit.getConsoleSender().sendMessage(warning)
         },
         logger = plugin.logger::warning,
         discordWarningMinutes = {
@@ -558,6 +574,13 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         it.recover()
         plugin.server.pluginManager.registerEvents(it, plugin)
     }
+
+    val arenaWorldWatcher = net.badgersmc.ek.infrastructure.bukkit.ArenaWorldWatcher(
+        plugin = plugin,
+        configured = { config().arenas },
+        loaded = { arenas().keys },
+        addArenas = ::addLateArenas,
+    ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
 
     init {
         registerArenaIdentities()

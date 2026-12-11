@@ -7,6 +7,8 @@ import java.util.UUID
 
 data class RewardProtectionConfig(
     val enabled: Boolean = false,
+    /** False lets an unopposed capture win and pay, and count for progression. */
+    val requireOpposition: Boolean = true,
     val minimumOppositionSeconds: Int = 30,
     val minimumAccountAgeDays: Int = 7,
     val minimumPlaytimeMinutes: Int = 120,
