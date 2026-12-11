@@ -146,6 +146,18 @@ private:
   objective_particles: "<shadow:#000000:1><color:#fff6e0>Follow the particles to the objective!"
 
 koth:
+  overtime:
+    title: "<bold><gradient:#ff4936:#ffcf1f>OVERTIME</gradient></bold>"
+    subtitle: "<color:#ffcf1f><koth_name></color><color:#bfae98> • </color><color:#fff6e0>Hold the hill for <color:#ffcf1f><target>s"
+    tied: "<prefix><color:#ff8f82>The clock has struck zero.</color> <color:#ffcf1f><koth_name></color><color:#fff6e0> stands unclaimed. <color:#ffcf1f>Tied leaders:</color> hold the hill alone for <color:#ffcf1f><target> seconds</color>. <color:#ff8f82><seconds> seconds remain."
+    open: "<prefix><color:#ff8f82>The clock has struck zero.</color> <color:#ffcf1f><koth_name></color><color:#fff6e0> stands unclaimed. <color:#ffcf1f>Any eligible side:</color> hold the hill alone for <color:#ffcf1f><target> seconds</color>. <color:#ff8f82><seconds> seconds remain."
+    header: "<bold><color:#ff6649>OVERTIME</color></bold><color:#bfae98>  •  </color><color:#ffcf1f><time></color><color:#bfae98>  •  </color>"
+    holding: "<color:#fff6e0><capper>  <color:#ffcf1f><held>/<target>s"
+    contested: "<bold><color:#ff6649>CONTESTED</color></bold><color:#bfae98>  •  </color><color:#fff6e0>Hold reset"
+    blocked: "<color:#fff6e0>Only tied leaders can capture"
+    empty: "<color:#fff6e0>Take the hill!"
+    win: "<prefix><color:#ffcf1f><captured></color><color:#fff6e0> broke the deadlock and claimed <color:#ffcf1f><koth_name></color> in <color:#ff6649>overtime!</color>"
+    timeout: "<prefix><color:#ff8f82>The final bell tolls.</color><color:#fff6e0> No side held <color:#ffcf1f><koth_name></color> long enough."
   enter: "<prefix><color:#fff6e0><entered> entered the <color:#ffcf1f><koth_name><color:#fff6e0> KOTH! Cap in <captime>!"
   leave: "<prefix><color:#fff6e0><left> left the <color:#ffcf1f><koth_name><color:#fff6e0> KOTH! <time_left> left!"
   capping: "<prefix><color:#fff6e0><capping> is capturing the <color:#ffcf1f><koth_name><color:#fff6e0> KOTH! <time_left> left!"

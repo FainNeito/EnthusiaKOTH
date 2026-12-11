@@ -1,5 +1,11 @@
 config-version: 8
 
+# Public Conquest only, excluding fixed-length Blitz rounds. Frozen when a match activates.
+# Tied leaders (or any eligible side at 0-0) have 90s to hold alone for 10 consecutive seconds.
+# No winner or payout on timeout. Normal participation and reward protection still apply.
+conquest-overtime:
+  enabled: false
+
 # Disabled until TEST acceptance. Enabling requires the alliance-capable LumaGuilds API.
 reward-protection:
   enabled: false

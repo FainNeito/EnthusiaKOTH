@@ -35,6 +35,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
         }
         return EnthusiaKothConfig(
             configVersion = configVersion,
+            conquestOvertime = boolean(config, "conquest-overtime.enabled", false),
             maxConcurrentEvents = integer(config, "events.max-concurrent", 1).coerceIn(1, 16),
             seasonStart = config.getString("leaderboards.season-start")?.takeIf { it.isNotBlank() },
             timezone = zone,

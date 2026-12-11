@@ -518,10 +518,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         live = live@ { id ->
             val event = kothService.eventForArena(id)?.takeIf { !it.isPrivateTest && it.state == net.badgersmc.ek.domain.EventState.ACTIVE } ?: return@live null
             val controller = event.currentController
-            val percent = if (event.arena.family.equals("capture", true)) {
-                ((controller?.let { event.scores[it] } ?: 0.0) / event.arena.captureSeconds.coerceAtLeast(1) * 100.0).coerceIn(0.0, 100.0)
-            } else null
-            net.badgersmc.ek.infrastructure.display.LiveArena(kothService.capperName(event), event.endsAt, percent)
+            val percent = event.overtime?.let { it.heldSeconds * 100.0 / net.badgersmc.ek.domain.ConquestOvertime.HOLD_SECONDS }
+                ?: if (event.arena.family.equals("capture", true)) {
+                    ((controller?.let { event.scores[it] } ?: 0.0) / event.arena.captureSeconds.coerceAtLeast(1) * 100.0).coerceIn(0.0, 100.0)
+                } else null
+            net.badgersmc.ek.infrastructure.display.LiveArena(kothService.capperName(event), event.effectiveEndsAt, percent)
         },
         nextStart = { id -> hologramNextStart.get(id) { scheduleService.nextStartFor(id)?.instant } },
         upcoming = { count -> hologramUpcoming.get(count) { scheduleService.previewUpcoming(config(), arenas(), count) } },

@@ -456,7 +456,7 @@ class KothCommand(
         row("/ekoth hologram <create|move|remove|list>", "Place live KOTH holograms")
         row("/ekoth build <arena> <base|save|edit|preview|status|clear>", "Arenas that build themselves when a KOTH starts")
         row("/ekoth layout <list|use|save|import|preview|rename|delete|rotation> <arena>", "Named designs an arena can build")
-        row("/ekoth sound <start|capture|lost|victory|all>", "Hear a KOTH sound as players do")
+        row("/ekoth sound <start|capture|lost|overtime|victory|all>", "Hear a KOTH sound as players do")
         row("/ekoth holds", "Matches waiting for review")
         row("/ekoth payouts", "Review unsettled legacy reward operations")
         if (!detailed) { row("/ekoth help all", "Every staff command"); return }
@@ -504,7 +504,7 @@ class KothCommand(
         val event = kothService.eventForArena(id)
         val lore = if (event != null) listOf(
             lang.msg("command.gui.lore_holding", "capper" to kothService.capperName(event)),
-            lang.msg("command.gui.lore_time_left", "time" to formatTime(event.endsAt.epochSecond - System.currentTimeMillis() / 1000)),
+            lang.msg("command.gui.lore_time_left", "time" to formatTime(event.effectiveEndsAt.epochSecond - System.currentTimeMillis() / 1000)),
             lang.msg("command.gui.hint_running"),
         ) else listOf(
             lang.msg("command.gui.lore_mode", "mode" to MenuStyle.label(family)),
@@ -874,7 +874,7 @@ class KothCommand(
         sender.sendMessage(lang.msg("command.status.active", "arena" to (event?.arena?.id ?: "None")))
         if (event != null) {
             sender.sendMessage(lang.msg("command.status.capper", "capper" to (kothService.capperName(event) ?: "None")))
-            sender.sendMessage(lang.msg("command.status.time_left", "time" to formatTime(event.endsAt.epochSecond - System.currentTimeMillis() / 1000)))
+            sender.sendMessage(lang.msg("command.status.time_left", "time" to formatTime(event.effectiveEndsAt.epochSecond - System.currentTimeMillis() / 1000)))
         }
         scheduleService.nextScheduledStart()?.let { next ->
             val seconds = java.time.Duration.between(java.time.Instant.now(), next).toSeconds().coerceAtLeast(0)
