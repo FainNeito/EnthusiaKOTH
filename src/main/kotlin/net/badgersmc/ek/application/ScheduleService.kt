@@ -33,6 +33,9 @@ class ScheduleService(
     private val discordWarningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
 ) {
     companion object {
+        /** "1 minute" or "N minutes", for the pre-start warning. */
+        fun startsIn(minutes: Int): String = if (minutes == 1) "1 minute" else "$minutes minutes"
+
         internal val MAX_CATCH_UP: Duration = Duration.ofMinutes(10)
         private val CLAIM_RETENTION: Duration = Duration.ofDays(3)
 

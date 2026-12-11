@@ -27,6 +27,8 @@ class PlaceholderResolver(
     private val guildName: (UUID) -> String?,
     private val arenaState: ((String, UUID?) -> ActivePlaceholderState?)? = null,
     private val arenaName: (String) -> String = { it },
+    /** The player's guild, for guild_wins; null when they have none. */
+    private val playerGuild: (UUID) -> UUID? = { null },
 ) {
     fun resolve(playerId: UUID?, rawParams: String): String {
         val params = rawParams.trim()
@@ -45,6 +47,7 @@ class PlaceholderResolver(
             "nextkoth", "next_koth" -> return nextEvent()?.first ?: "None"
             "nextkothtime", "next_koth_time" -> return nextEvent()?.second ?: "0s"
             "wins" -> return playerId?.let { totalWins("solo:$it").toString() } ?: "0"
+            "guild_wins" -> return playerId?.let(playerGuild)?.let { totalWins("guild:$it").toString() } ?: "0"
         }
 
         if (normalized.startsWith("wins_")) {

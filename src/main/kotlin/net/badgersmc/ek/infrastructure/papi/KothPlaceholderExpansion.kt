@@ -40,6 +40,7 @@ class KothPlaceholderExpansion(
             snapshot(event)
         },
         arenaName = { id -> ((arenas()[id]?.name ?: id).arenaLegacyText()) + "§r" },
+        playerGuild = { id -> runCatching { guilds.playerGuildIds(id).firstOrNull() }.getOrNull() },
     )
 
     private fun snapshot(event: KothEvent): ActivePlaceholderState {

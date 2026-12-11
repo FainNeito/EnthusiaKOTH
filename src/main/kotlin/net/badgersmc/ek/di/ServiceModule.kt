@@ -388,15 +388,14 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         stateStore = operationalState,
         clock = clock,
         warningSink = { arenaId, minutes ->
-            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { player ->
-                player.sendMessage(
-                    langService.arenaMsg(
-                        "koth.warning_minutes",
-                        "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
-                        "minutes" to minutes.toString(),
-                    ),
-                )
-            }
+            val warning = langService.arenaMsg(
+                "koth.warning_starts_in",
+                "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
+                "when" to ScheduleService.startsIn(minutes),
+            )
+            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(warning) }
+            // Like the start and winner announcements, the warning also shows in the console log.
+            Bukkit.getConsoleSender().sendMessage(warning)
         },
         logger = plugin.logger::warning,
         discordWarningMinutes = {
