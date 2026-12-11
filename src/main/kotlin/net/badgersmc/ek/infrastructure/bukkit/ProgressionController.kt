@@ -96,11 +96,12 @@ class ProgressionController(
             val overlap=arenas().values.filter { it.id != a.id && EventConcurrency.overlaps(a,it) }.map { it.id }
             add("${a.id}: world=$loaded; WorldGuard=${region ?: "cuboid"}; schedules=${a.schedule.size}; possible overlap=$overlap")
         }
-        add("Exclusive definitions: ${p.challenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
+        add("Exclusive definitions: ${p.releaseChallenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
         add("Lore templates, Signature authenticity, item texture and XP command are manual TEST gates.")
     }
     private fun eligibility(sender:CommandSender):List<String> = buildList {
         val p=settings.policy(); val protection=cfg().rewardProtection
+        add("${LegacyCrownClaimPolicy.DISPLAY_NAME}: held for a later release.")
         add("Public protected matches only; admin/private tests never earn challenges.")
         add("Winning-team scoring share >= ${p.contributionPercent}%; your scoring >= ${p.minimumScoringSeconds}s; independent opposition >= ${p.minimumOppositionSeconds}s.")
         add("Account age >= ${protection.minimumAccountAgeDays}d; playtime >= ${protection.minimumPlaytimeMinutes}m; alliances count as one side.")
@@ -169,7 +170,7 @@ class ProgressionController(
             }
             else -> {
                 val progress=store.progress(player.uniqueId)
-                settings.policy().challenges.forEach { rule ->
+                settings.policy().releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
                         Component.text(MenuStyle.label(rule.id),MenuStyle.GOLD),listOf(

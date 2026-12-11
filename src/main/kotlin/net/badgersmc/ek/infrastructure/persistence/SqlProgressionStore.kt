@@ -98,18 +98,16 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
             }
             recipients.sortedWith(compareByDescending<MatchContribution> { it.seconds }.thenBy { it.player.toString() }).forEach { p ->
                 val totals = totals(c,p.player)
-                cfg.challenges.filter { totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
+                cfg.releaseChallenges.filter { totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
                     val earned = c.prepareStatement("INSERT OR IGNORE INTO koth_challenge_awards VALUES(?,?,?,?)").use { s ->
                         s.setString(1,p.player.toString()); s.setString(2,rule.id); s.setLong(3,match.at.toEpochMilli())
                         s.setString(4,match.eventId.toString()); s.executeUpdate() == 1
                     }
                     if (earned) {
-                        // The old one-shot Crown issuer cannot prove safe equipment or recovery.
-                        // Keep the tag path, but never reserve or create a physical Crown claim here.
-                        val owns = rule.id != LegacyCrownClaimPolicy.CHALLENGE_ID && (!rule.exclusive || c.prepareStatement("INSERT OR IGNORE INTO koth_exclusive_owners VALUES(?,?,?,?)").use { s ->
+                        val owns = !rule.exclusive || c.prepareStatement("INSERT OR IGNORE INTO koth_exclusive_owners VALUES(?,?,?,?)").use { s ->
                             s.setString(1,rule.id); s.setString(2,p.player.toString()); s.setString(3,match.eventId.toString())
                             s.setLong(4,match.at.toEpochMilli()); s.executeUpdate() == 1
-                        })
+                        }
                         // A title is earned individually; the physical relic has one lifetime owner.
                         if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,"TAG",rule.tag,1)
                         if (owns && rule.loreDefinition.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:relic",p.player,"LORE",rule.loreDefinition,1)
@@ -294,7 +292,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         progressCache[player]?.takeIf { it.policy==cfg && it.revision==currentRevision }?.let { return it.value.toMap() }
         source.connection.use { c ->
             val totals=totals(c,player)
-            cfg.challenges.associate { rule ->
+            cfg.releaseChallenges.associate { rule ->
                 val earned=c.prepareStatement("SELECT 1 FROM koth_challenge_awards WHERE player=? AND challenge=?").use { s ->
                     s.setString(1,player.toString()); s.setString(2,rule.id); s.executeQuery().use { it.next() }
                 }

@@ -13,7 +13,7 @@ class KothAdvancementProjection(private val plugin:JavaPlugin,private val settin
     private var signature:List<String> = emptyList()
     fun tick() {
         val current=runCatching { Bukkit.getServicesManager().load(ProjectionService::class.java) }.getOrNull() ?: run { provider=null; return }
-        val rules=settings.policy().challenges
+        val rules=settings.policy().releaseChallenges
         val keys=rules.map { "${it.id}:${it.wins}:${it.opponents}:${it.arenas}:${it.days}:${it.seconds}:${it.exclusive}" }
         if(current !== provider || keys != signature) {
             val nodes=rules.mapIndexed { index,rule -> ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,

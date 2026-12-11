@@ -1,8 +1,9 @@
 # Crown legacy reward hold
 
-- WHEN an eligible player completes the legacy `sovereign_crown` challenge,
-  THE SYSTEM SHALL retain any separately configured tag but SHALL NOT reserve a
-  legacy physical Crown owner or create a generic LoreItems Crown relic claim.
+- During the initial release, the legacy `sovereign_crown` challenge is neither
+  exposed nor awarded, even in previously frozen policies. The display name
+  for the future quest is Crown of Sorrow. The ID and previously stored records
+  are unchanged.
 - WHEN an existing pending legacy Crown relic claim is redeemed, THE SYSTEM SHALL
   retain it and SHALL NOT transition it or submit it to LoreItems.
 - The hold is keyed to the existing immutable challenge ID and its relic claim
