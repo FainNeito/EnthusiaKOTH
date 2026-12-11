@@ -30,6 +30,45 @@ class ProgressionPersistenceTest {
         assertTrue(store.claims(p).any { it.kind=="TAG" && it.value=="conqueror" })
         assertTrue(store.claims(p).none { it.id.startsWith("challenge:sovereign_crown:") })
     }
+    @Test fun `hidden Crown claims keep their persisted state and do not consume ordinary history slots`() {
+        val ds=source(); val store=SqlProgressionStore(ds,::policy); store.init()
+        val p=UUID.randomUUID(); val earned=UUID.randomUUID()
+        val tagId="challenge:sovereign_crown:$p:tag"
+        val relicId="challenge:sovereign_crown:$p:relic"
+        val earnedId="challenge:sovereign_crown:$earned:tag"
+        val oldTagId="challenge:sovereign_crown:old-owner:tag"
+        val oldRelicId="challenge:sovereign_crown:old-owner:relic"
+        val nearMiss="challenge:sovereignXcrown:old-owner:tag"
+        ds.connection.use { c ->
+            c.prepareStatement("INSERT INTO koth_claims VALUES(?,?,?,?,1,?,?)").use { row ->
+                fun add(id:String,player:UUID,kind:String,status:String,detail:String) {
+                    row.setString(1,id); row.setString(2,player.toString()); row.setString(3,kind)
+                    row.setString(4,"provider_value"); row.setString(5,status); row.setString(6,detail); row.addBatch()
+                }
+                repeat(200) { add("ordinary:$it",p,"TAG",if(it==0) "SENDING" else "PENDING","ordinary detail") }
+                add(nearMiss,p,"TAG","SENDING","separate namespace")
+                add(tagId,p,"TAG","PENDING","pending crown")
+                add(relicId,p,"LORE","SENDING","uncertain crown")
+                add(oldTagId,p,"TAG","SENDING","old uncertain tag")
+                add(oldRelicId,p,"LORE","SENDING","old uncertain relic")
+                add(earnedId,earned,"TAG","GRANTED","earned crown")
+                row.executeBatch()
+            }
+        }
+        val crownIds=setOf(tagId,relicId,oldTagId,oldRelicId)
+        val held=store.claims(p).filter { it.id in crownIds }
+        val granted=store.claims(earned).single()
+        assertEquals(4,held.size)
+        store.recoverIdempotentClaims()
+        assertEquals(held,store.claims(p).filter { it.id in crownIds })
+        assertEquals(granted,store.claims(earned).single())
+        val visible=store.playerClaims(p)
+        assertEquals(200,visible.size)
+        assertTrue(visible.none { it.id in crownIds })
+        assertEquals("PENDING",visible.single { it.id==nearMiss }.status)
+        assertTrue(visible.any { it.id=="ordinary:1" })
+        assertTrue(store.playerClaims(earned).isEmpty())
+    }
     @Test fun `no authoritative acceptance yields no claims or challenge credit`() {
         val ds=source(); SqlRewardProtectionStore(ds).init(); val store=SqlProgressionStore(ds,::policy); store.init()
         val player=UUID.randomUUID(); store.complete(match(player))
