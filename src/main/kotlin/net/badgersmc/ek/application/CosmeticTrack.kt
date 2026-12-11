@@ -44,10 +44,19 @@ object CosmeticTrack {
             claim.id == "challenge:${it.rule.id}:${claim.player}:tag"
         }
 
-    fun availability(rule: ChallengeRule, activeArenas: Int, protected: Boolean, earned: Boolean): String = when {
+    data class Rotation(val loaded: Int, val scheduled: Int?, val dynamic: Boolean)
+
+    /** Aliases of one physical point do not make another hill attainable. */
+    fun <T : Any> rotation(centers: Map<String, T>, scheduled: Set<String>?, dynamic: Boolean) =
+        Rotation(centers.values.distinct().size, scheduled?.mapNotNull(centers::get)?.distinct()?.size, dynamic)
+
+    fun availability(rule: ChallengeRule, rotation: Rotation, protected: Boolean, earned: Boolean): String = when {
         earned -> "Earned. Check your KOTH rewards."
         !protected -> "Unavailable: protected matches are off."
-        activeArenas < rule.arenas -> "Needs ${rule.arenas} active arenas. Currently: $activeArenas."
+        rotation.loaded < rule.arenas -> "Needs ${rule.arenas} active arenas. Currently: ${rotation.loaded}."
+        rotation.scheduled == null -> "Public rotation unavailable. Check upcoming starts."
+        rotation.scheduled < rule.arenas -> "Needs ${rule.arenas}. Scheduled in 8 days: ${rotation.scheduled}." +
+            if (rotation.dynamic) " Other starts unconfirmed." else " Not in rotation."
         else -> "Win qualifying matches to earn this set."
     }
 }

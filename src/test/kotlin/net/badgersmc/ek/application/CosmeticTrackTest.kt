@@ -25,12 +25,23 @@ class CosmeticTrackTest {
         assertNull(CosmeticTrack.describes("koth_sovereign_crown"))
     }
 
+    @Test fun scheduledHillsAreNotLoadedHillsOrPromisesOfDynamicStarts() {
+        val centers = mapOf("winter" to 1,"alias" to 1,"second" to 2,"third" to 3)
+        val one = CosmeticTrack.rotation(centers, setOf("winter","alias","missing"), false)
+        assertEquals(CosmeticTrack.Rotation(3,1,false), one)
+        val rules = CosmeticTrack.bundles.map { it.rule }
+        assertTrue(CosmeticTrack.availability(rules[1],one,true,false).contains("Not in rotation"))
+        assertTrue(CosmeticTrack.availability(rules[2],one.copy(dynamic=true),true,false).contains("unconfirmed"))
+        assertTrue(CosmeticTrack.availability(rules[0],one.copy(scheduled=null),true,false).contains("unavailable"))
+        assertTrue(CosmeticTrack.availability(rules[1],one,true,true).startsWith("Earned"))
+    }
+
     @Test fun accuratelyLabelsOneArenaAndPreservesAlreadyEarnedBundles() {
         val rules=CosmeticTrack.optIn(ProgressionPolicy()).releaseChallenges
-        assertTrue(CosmeticTrack.availability(rules[0],1,true,false).startsWith("Win"))
-        assertTrue(CosmeticTrack.availability(rules[1],1,true,false).contains("Needs 2"))
-        assertTrue(CosmeticTrack.availability(rules[2],1,true,false).contains("Needs 3"))
-        assertTrue(CosmeticTrack.availability(rules[2],0,false,true).startsWith("Earned"))
-        assertTrue(CosmeticTrack.availability(rules[0],1,false,false).startsWith("Unavailable"))
+        assertTrue(CosmeticTrack.availability(rules[0],CosmeticTrack.Rotation(1,1,false),true,false).startsWith("Win"))
+        assertTrue(CosmeticTrack.availability(rules[1],CosmeticTrack.Rotation(1,1,false),true,false).contains("Needs 2"))
+        assertTrue(CosmeticTrack.availability(rules[2],CosmeticTrack.Rotation(1,1,false),true,false).contains("Needs 3"))
+        assertTrue(CosmeticTrack.availability(rules[2],CosmeticTrack.Rotation(0,0,false),false,true).startsWith("Earned"))
+        assertTrue(CosmeticTrack.availability(rules[0],CosmeticTrack.Rotation(1,1,false),false,false).startsWith("Unavailable"))
     }
 }

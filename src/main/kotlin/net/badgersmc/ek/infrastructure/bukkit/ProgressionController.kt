@@ -36,6 +36,7 @@ class ProgressionController(
     private val service:KothService, private val cfg:()->EnthusiaKothConfig, private val arenas:()->Map<String,KothArena>,
     private val regions:WorldGuardRegionService, private val guilds:LumaGuildsAdapter,
     private val plugin:JavaPlugin,
+    private val scheduledHills: (ProgressionPolicy) -> Set<String>? = { null },
 ):Listener, KothRewardsMenuV1 {
     override fun open(player:java.util.UUID,page:String):Boolean {
         if (!plugin.isEnabled || !Bukkit.isPrimaryThread() || page !in setOf("home","challenges","claims","results")) return false
@@ -111,15 +112,20 @@ class ProgressionController(
         if(sender is Player) add("Observed roster history: ${store.rosterAge(sender.uniqueId,java.time.Instant.now())?.let { "$it seconds since last change" } ?: "unknown"}")
     }
     // Match the physical center used for progression. Repeating a mode or alias is not a new hill.
-    private fun activeObjectives(policy: ProgressionPolicy): Int {
+    private fun activeObjectives(policy: ProgressionPolicy): CosmeticTrack.Rotation {
         val config = cfg()
-        return arenas().values.asSequence().filter { arena ->
+        val centers = arenas().values.asSequence().filter { arena ->
             config.arenas[arena.id]?.enabled != false && Bukkit.getWorld(arena.zone.worldName) != null &&
                 (!policy.integrity.requireReadiness || arena.id in policy.integrity.acceptedArenas)
-        }.map { it.zone }.map { zone ->
+        }.associate { arena ->
+            val zone = arena.zone
             val center = listOf(zone.minX + zone.maxX, zone.minY + zone.maxY, zone.minZ + zone.maxZ)
-            zone.worldName to center.map { java.math.BigDecimal.valueOf(it / 2).setScale(3, java.math.RoundingMode.HALF_UP) }
-        }.distinct().count()
+            arena.id to (zone.worldName to center.map { java.math.BigDecimal.valueOf(it / 2).setScale(3, java.math.RoundingMode.HALF_UP) })
+        }
+        val locks = config.locks.state
+        val dynamic = (config.manualStart.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.PLAYER_COMMAND)) ||
+            (config.flares.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.FLARE))
+        return CosmeticTrack.rotation(centers, runCatching { scheduledHills(policy) }.getOrNull(), dynamic)
     }
 
     private fun open(player:Player,page:String,index:Int=0) {
@@ -186,7 +192,7 @@ class ProgressionController(
             else -> {
                 val progress=store.progress(player.uniqueId)
                 val policy = settings.policy()
-                val activeArenas = if (policy.cosmeticTrack) activeObjectives(policy) else 0
+                val rotation = if (policy.cosmeticTrack) activeObjectives(policy) else null
                 val bundlesReady = !policy.cosmeticTrack || claims.definitionIssues(policy).isEmpty()
                 policy.releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
@@ -199,7 +205,7 @@ class ProgressionController(
                             bundle?.let { text("Tag + " + it.effects) },
                             bundle?.extra?.let(::text),
                             if (bundle != null && !bundlesReady) text("Collection offline. Earned claims are kept.")
-                            else if(bundle != null) text(CosmeticTrack.availability(rule, activeArenas, cfg().rewardProtection.enabled, percent == 100))
+                            else if(bundle != null && rotation != null) text(CosmeticTrack.availability(rule, rotation, cfg().rewardProtection.enabled, percent == 100))
                             else if(!rule.exclusive) text("Every player can earn this.")
                             else Component.text(when(store.exclusiveOwner(rule.id)) {
                                 null -> "Only one player can ever earn this."

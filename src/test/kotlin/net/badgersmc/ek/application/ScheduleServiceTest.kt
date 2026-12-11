@@ -444,6 +444,23 @@ class ScheduleServiceTest {
         verify(exactly = 0) { koth.queueStart(any(), any(), any(), any(), any()) }
     }
 
+    @Test fun `reward rotation excludes idle loaded arenas disabled schedules and too short rounds`() {
+        val now = Instant.parse("2026-12-12T12:00:00Z")
+        val loaded = listOf(arena("hill",listOf("13:00")).copy(durationSeconds=900),
+            arena("idle",emptyList()).copy(durationSeconds=900),
+            arena("short",listOf("14:00")),arena("reserve",emptyList()).copy(durationSeconds=900))
+        val policy = CosmeticTrack.optIn(ProgressionPolicy())
+        fun rotation(enabled: Boolean=true, blitz: BlitzConfig=BlitzConfig(), times: List<String> = emptyList()) =
+            service(now,loaded,InMemoryScheduleStateStore(),mockKoth(),enabled=enabled,globalTimes=times,blitz=blitz)
+                .upcomingRewardArenas(policy)
+        assertEquals(setOf("hill"),rotation())
+        assertTrue(rotation(enabled=false).isEmpty())
+        assertEquals(setOf("hill","idle","reserve"),rotation(times=listOf("16:00")))
+        val short = BlitzConfig(enabled=true,arenas=listOf("idle"),roundSeconds=60)
+        assertEquals(setOf("hill"),rotation(blitz=short))
+        assertEquals(setOf("hill","idle"),rotation(blitz=short.copy(roundSeconds=900)))
+    }
+
     private fun mockKoth(): KothService = mockk(relaxed = true) {
         every { queueStart(any(), any(), any(), any(), any()) } returns true
     }
