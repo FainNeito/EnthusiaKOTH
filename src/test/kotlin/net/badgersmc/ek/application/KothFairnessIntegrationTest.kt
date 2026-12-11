@@ -172,8 +172,8 @@ class KothFairnessIntegrationTest {
         pointPlayer = idle
         s.tick()
         assertNull(s.activeEvent)
-        verify(exactly = 1) { stats.incrementWin("guild:$guild", "capture") }
-        verify(exactly = 0) { stats.incrementWin("guild:$allyGuild", any()) }
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
+        verify(exactly = 0) { stats.recordWin(any(), "guild:$allyGuild", any(), any()) }
         verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Capper diamond 1") }
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), "give Idle diamond 1") }
     }
