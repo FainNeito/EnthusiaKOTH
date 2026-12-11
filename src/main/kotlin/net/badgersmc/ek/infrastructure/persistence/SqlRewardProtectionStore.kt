@@ -15,7 +15,7 @@ class SqlRewardProtectionStore(private val dataSource: DataSource) : RewardProte
 
     @Synchronized override fun reserve(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
         now: Instant, config: RewardProtectionConfig, detail: String): Boolean {
-        require(winner.isNotEmpty() && opponents.isNotEmpty())
+        require(winner.isNotEmpty() && (opponents.isNotEmpty() || !config.requireOpposition))
         return dataSource.connection.use { c ->
             c.autoCommit = false
             try {

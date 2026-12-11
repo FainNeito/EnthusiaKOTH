@@ -3,6 +3,7 @@ package net.badgersmc.ek.infrastructure.bukkit
 import net.badgersmc.ek.config.ArenaConfig
 import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.domain.CaptureLeaveBehavior
+import net.badgersmc.ek.domain.CaptureShape
 import net.badgersmc.ek.domain.CaptureZone
 import net.badgersmc.ek.domain.KothArena
 import net.badgersmc.ek.domain.LockState
@@ -74,6 +75,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             followWarzoneCombat = boolean(config, "combat.follow-warzone-rotation", true),
             rewardProtection = net.badgersmc.ek.application.RewardProtectionConfig(
                 enabled = boolean(config, "reward-protection.enabled", false),
+                requireOpposition = boolean(config, "reward-protection.require-opposition", true),
                 minimumOppositionSeconds = integer(config, "reward-protection.minimum-opposition-seconds", 30).coerceAtLeast(1),
                 minimumAccountAgeDays = integer(config, "reward-protection.minimum-account-age-days", 7).coerceAtLeast(0),
                 minimumPlaytimeMinutes = integer(config, "reward-protection.minimum-playtime-minutes", 120).coerceAtLeast(0),
@@ -98,6 +100,10 @@ class ConfigLoader(private val plugin: JavaPlugin) {
                 corner1 = Location(world, arenaConfig.center.x - movingHalf, arenaConfig.center.y - arenaConfig.radius, arenaConfig.center.z - movingHalf),
                 corner2 = Location(world, arenaConfig.center.x + movingHalf, arenaConfig.center.y + arenaConfig.radius, arenaConfig.center.z + movingHalf),
                 radius = arenaConfig.radius,
+                shape = CaptureShape.parse(arenaConfig.captureShape) ?: run {
+                    plugin.logger.warning("EnthusiaKOTH: invalid capture-shape '${arenaConfig.captureShape}' for arena '$id'; using square")
+                    CaptureShape.SQUARE
+                },
             )
             val protectedRegion = CaptureZone(
                 id = "${id}_protected",
@@ -123,6 +129,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
                 movingSpeedBlocksPerSecond = arenaConfig.movingSpeedBlocksPerSecond.coerceAtLeast(0.0),
                 ignoreFactions = arenaConfig.ignoreFactions,
                 contestWhenMultipleCappers = arenaConfig.contestWhenMultipleCappers,
+                alliesHelp = arenaConfig.alliesHelp,
                 flaresMustBePlacedOnCap = arenaConfig.flaresMustBePlacedOnCap,
                 schedule = arenaConfig.schedule,
                 rewards = arenaConfig.rewards,
@@ -231,6 +238,8 @@ internal object ArenaConfigLoader {
                 movingSpeedBlocksPerSecond = decimal(arena, "speed-blocks-per-second", 1.0).coerceAtLeast(0.0),
                 ignoreFactions = boolean(arena, "ignore-factions", false),
                 contestWhenMultipleCappers = boolean(arena, "contest-when-multiple-cappers", true),
+                alliesHelp = boolean(arena, "allies-help", false),
+                captureShape = string(arena, "capture-shape", "square").trim().lowercase(),
                 flaresMustBePlacedOnCap = boolean(arena, "flares-must-be-placed-on-cap", true),
                 schedule = strings(arena, "schedule"),
                 rewards = strings(arena, "rewards"),

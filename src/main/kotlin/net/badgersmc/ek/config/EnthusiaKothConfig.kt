@@ -131,6 +131,9 @@ data class ArenaConfig(
     val movingSpeedBlocksPerSecond: Double = 1.0,
     val ignoreFactions: Boolean = false,
     val contestWhenMultipleCappers: Boolean = true,
+    val alliesHelp: Boolean = false,
+    /** "square" or "circle": the capture area across the ground, to match the arena's build. */
+    val captureShape: String = "square",
     val flaresMustBePlacedOnCap: Boolean = true,
     val schedule: List<String> = emptyList(),
     val rewards: List<String> = emptyList(),

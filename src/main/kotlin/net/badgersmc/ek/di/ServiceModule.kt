@@ -139,6 +139,22 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         kothService.processQueue()
     }
 
+    /**
+     * Adds arenas whose world has loaded since the config was read, leaving loaded arenas and any running KOTH alone,
+     * and finishes restoring any of them that a crash left built. Returns the arenas added.
+     */
+    fun addLateArenas(): Set<String> {
+        val added = configLoader.loadArenas().filterKeys { it !in _arenas }
+        if (added.isEmpty()) return emptySet()
+        _arenas = _arenas + added
+        registerArenaIdentities()
+        arenaBuildService.recover(only = added.keys)
+        scheduleService.onArenasLoaded(added.keys)
+        hologramService.reload()
+        kothService.processQueue()
+        return added.keys
+    }
+
     private fun plainSetupBusy() = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
         .serialize(langService.msg("setup.error.busy"))
 
@@ -295,6 +311,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         cfgLoader = { config() },
         stats = statsRepository,
         protectionStore = net.badgersmc.ek.infrastructure.persistence.SqlRewardProtectionStore(dataSource).also { it.init() },
+        legacyRewards = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(dataSource).also { it.init() },
         progressionSink = matchCompletion,
         bindScheduledMatch = { queued, match ->
             queued.occurrenceId?.let { id -> crownRecovery.canStart(id) && crownEvents.bindScheduledMatch(id, queued.arenaId,
@@ -420,15 +437,14 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         stateStore = operationalState,
         clock = clock,
         warningSink = { arenaId, minutes ->
-            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { player ->
-                player.sendMessage(
-                    langService.arenaMsg(
-                        "koth.warning_minutes",
-                        "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
-                        "minutes" to minutes.toString(),
-                    ),
-                )
-            }
+            val warning = langService.arenaMsg(
+                "koth.warning_starts_in",
+                "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
+                "when" to ScheduleService.startsIn(minutes),
+            )
+            Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(warning) }
+            // Like the start and winner announcements, the warning also shows in the console log.
+            Bukkit.getConsoleSender().sendMessage(warning)
         },
         logger = plugin.logger::warning,
         discordWarningMinutes = {
@@ -573,6 +589,12 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         clock,
     ).also { it.register() }
 
+    /** Schedule lookups for holograms, kept for 15 seconds rather than recomputed every second. */
+    private val hologramNextStart = net.badgersmc.ek.infrastructure.display.Memo<String, java.time.Instant?>(15_000) { clock.millis() }
+    private val hologramUpcoming = net.badgersmc.ek.infrastructure.display.Memo<Int, List<net.badgersmc.ek.application.ScheduledOccurrence>>(15_000) { clock.millis() }
+    private val hologramBlitz = net.badgersmc.ek.infrastructure.display.Memo<Unit, List<net.badgersmc.ek.application.ScheduledOccurrence>>(15_000) { clock.millis() }
+    /** Leaderboard rows for holograms, kept for 30 seconds so the wins table is not read every second. */
+    private val hologramTop = net.badgersmc.ek.infrastructure.display.Memo<Pair<String, Int>, List<Pair<String, Int>>>(30_000) { clock.millis() }
     private val hologramRenderer = net.badgersmc.ek.infrastructure.display.HologramRenderer(
         clock = clock,
         zone = { config().schedule.zone },
@@ -587,12 +609,12 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
             } else null
             net.badgersmc.ek.infrastructure.display.LiveArena(kothService.capperName(event), event.endsAt, percent)
         },
-        nextStart = { id -> scheduleService.nextStartFor(id)?.instant },
-        upcoming = { count -> scheduleService.previewUpcoming(config(), arenas(), count) },
-        nextBlitz = { scheduleService.nextBlitz() },
+        nextStart = { id -> hologramNextStart.get(id) { scheduleService.nextStartFor(id)?.instant } },
+        upcoming = { count -> hologramUpcoming.get(count) { scheduleService.previewUpcoming(config(), arenas(), count) } },
+        nextBlitz = { hologramBlitz.get(Unit) { scheduleService.nextBlitz() } },
         blitzRoundSeconds = { config().schedule.blitz.roundSeconds },
         occurrenceLive = kothService::isOccurrenceLive,
-        top = { prefix, count ->
+        top = { prefix, count -> hologramTop.get(prefix to count) {
             statsRepository.allWins().entries.filter { it.key.startsWith("$prefix:") }
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(count)
                 .map { (key, wins) ->
@@ -602,7 +624,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
                     } ?: key.substringAfter(':').take(8)
                     name to wins
                 }
-        },
+        } },
         placeholder = { key -> papiExpansion.onPlaceholderRequest(null, key) },
         custom = { line ->
             net.badgersmc.ek.infrastructure.display.customLine(line) { token ->
@@ -622,8 +644,9 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         },
         guildName = { lumaGuildsAdapter.guildName(it) },
         guildBanner = { lumaGuildsAdapter.guildBanner(it) },
+        buildBanners = { arenaId -> arenaBuildService.bannerPositions(arenaId) },
     ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
-    val arenaBuildService = net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService(
+    val arenaBuildService: net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService = net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService(
         plugin = plugin,
         store = net.badgersmc.ek.application.ArenaBuildStore(File(plugin.dataFolder, "arena-builds")),
         arenas = { arenas() },
@@ -637,6 +660,13 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         it.recover()
         plugin.server.pluginManager.registerEvents(it, plugin)
     }
+
+    val arenaWorldWatcher = net.badgersmc.ek.infrastructure.bukkit.ArenaWorldWatcher(
+        plugin = plugin,
+        configured = { config().arenas },
+        loaded = { arenas().keys },
+        addArenas = ::addLateArenas,
+    ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
 
     init {
         registerArenaIdentities()

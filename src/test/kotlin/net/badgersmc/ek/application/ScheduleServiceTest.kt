@@ -3,6 +3,8 @@ package net.badgersmc.ek.application
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import net.badgersmc.ek.config.ArenaConfig
+import net.badgersmc.ek.config.BlitzConfig
 import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.config.ScheduleConfig
 import net.badgersmc.ek.domain.CaptureZone
@@ -339,6 +341,109 @@ class ScheduleServiceTest {
         assertEquals("60m 0s", next?.second)
     }
 
+    @Test
+    fun `world registration recovers only its durable occurrence after restart and no stale warnings`() {
+        val noon = Instant.parse("2026-11-14T12:00:00Z")
+        val scheduleFile = temp.resolve("late-schedule.dat").toFile()
+        val queueFile = temp.resolve("late-queue.dat").toFile()
+        fun open() = FileOperationalStateStore(scheduleFile, queueFile, { _, _ -> })
+        val first = open().apply { setLastEvaluation(noon.minusSeconds(601)) }
+        val loaded = mutableListOf(arena("ready", listOf("12:00")))
+        val configured = listOf("ready", "a", "b").associateWith { ArenaConfig(schedule = listOf("12:00"), family = "conquest") }
+        val koth = mockKoth()
+        val warnings = mutableListOf<Pair<String, Int>>()
+        val discord = mutableListOf<Pair<String, Int>>()
+        val before = service(noon, loaded, first, koth, configured = configured, warnings = warnings, discordMinutes = 10, discordWarnings = discord)
+        before.tickAt(noon.minusSeconds(600))
+        before.tickAt(noon.minusSeconds(300))
+        before.tickAt(noon)
+        before.tickAt(noon.plusSeconds(1))
+        assertEquals(listOf("ready" to 5), warnings)
+        assertEquals(listOf("ready" to 10), discord)
+        verify(exactly = 1) { koth.queueStart(match { it.id == "ready" }, EventKind.SCHEDULED, noon, any(), any()) }
+        verify(exactly = 0) { koth.queueStart(match { it.id != "ready" }, any(), any(), any(), any()) }
+        assertEquals(noon.plusSeconds(1), first.lastEvaluation())
+        val waiting = first.pendingClaims("wait-world:")
+        assertEquals(setOf("a", "b"), waiting.values.map { it.arenaId }.toSet())
+        val original = waiting.entries.single { it.value.arenaId == "a" }.key.removePrefix("wait-world:")
+
+        // Reloaded data and even changed config: only the observed slot's original ID/time/mode are eligible.
+        val reopened = open()
+        val changed = configured.mapValues { (_, cfg) -> cfg.copy(schedule = listOf("14:00")) }
+        val after = service(noon.plusSeconds(120), loaded, reopened, koth, configured = changed, warnings = warnings, discordMinutes = 10, discordWarnings = discord)
+        loaded += arena("a", listOf("14:00"))
+        after.onArenasLoaded(setOf("b")) // wrong arena is still unavailable
+        verify(exactly = 0) { koth.queueStart(match { it.id == "a" }, any(), any(), any(), any()) }
+        after.onArenasLoaded(setOf("a"))
+        after.onArenasLoaded(setOf("a"))
+        after.tickAt(noon.plusSeconds(120))
+        verify(exactly = 1) { koth.queueStart(match { it.id == "a" }, EventKind.SCHEDULED, noon, TeamMode.GUILD, original) }
+        assertEquals(ScheduleClaimStatus.COMMITTED, reopened.claimStatus("start:$original"))
+        assertEquals(listOf("b"), reopened.pendingClaims("wait-world:").values.map { it.arenaId })
+        assertEquals(listOf("ready" to 5), warnings)
+        assertEquals(listOf("ready" to 10), discord)
+    }
+
+    @Test
+    fun `legacy and blitz rotations keep their original arena while its world loads`() {
+        val noon = Instant.parse("2026-11-14T12:00:00Z")
+        val loaded = mutableListOf(arena("beta", emptyList()), arena("alpha", emptyList()))
+        val configured = loaded.associate { it.id to ArenaConfig() }
+        val koth = mockKoth()
+        val store = InMemoryScheduleStateStore()
+        val scheduler = service(noon.plusSeconds(5), loaded, store, koth, globalTimes = listOf("12:00"),
+            configured = configured, blitz = BlitzConfig(enabled = true, rounds = 1, startTimes = listOf("12:00")))
+        val before = scheduler.occurrencesForDate(noon.atZone(zone).toLocalDate())
+        assertEquals(2, before.size)
+        val missing = loaded.single { it.id == before.first().arenaId }
+        loaded.remove(missing)
+        assertEquals(before, scheduler.occurrencesForDate(noon.atZone(zone).toLocalDate()))
+        scheduler.tickAt(noon)
+        loaded.add(missing)
+        scheduler.onArenasLoaded(setOf(missing.id))
+        scheduler.tickAt(noon.plusSeconds(6))
+        for (occurrence in before) verify(exactly = 1) {
+            koth.queueStart(match { it.id == occurrence.arenaId }, EventKind.SCHEDULED, noon, occurrence.teamMode, occurrence.id)
+        }
+        verify(exactly = 2) { koth.queueStart(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `world waits expire without rewinds or resurrection and do not survive disabling the schedule`() {
+        val noon = Instant.parse("2026-11-14T12:00:00Z")
+        for (disable in listOf(false, true)) {
+            val loaded = mutableListOf<KothArena>()
+            val configured = mapOf("capture" to ArenaConfig(schedule = listOf("12:00")))
+            val store = InMemoryScheduleStateStore()
+            val koth = mockKoth()
+            val scheduler = service(noon, loaded, store, koth, configured = configured)
+            scheduler.tickAt(noon)
+            assertEquals(1, store.pendingClaims("wait-world:").size)
+            val later = if (disable) noon.plusSeconds(2) else noon.plus(ScheduleService.MAX_CATCH_UP).plusSeconds(1)
+            service(later, loaded, store, koth, configured = configured, enabled = !disable).tickAt(later)
+            assertTrue(store.pendingClaims("wait-world:").isEmpty())
+            loaded += arena("capture", listOf("12:00"))
+            service(later, loaded, store, koth, configured = configured).onArenasLoaded(setOf("capture"))
+            scheduler.tickAt(later.plusSeconds(1))
+            verify(exactly = 0) { koth.queueStart(any(), any(), any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `late blitz opener does not replay an already finished round`() {
+        val noon = Instant.parse("2026-11-14T12:00:00Z")
+        val loaded = mutableListOf<KothArena>()
+        val store = InMemoryScheduleStateStore()
+        val koth = mockKoth()
+        val scheduler = service(noon.plusSeconds(120), loaded, store, koth, configured = mapOf("capture" to ArenaConfig()),
+            blitz = BlitzConfig(enabled = true, rounds = 1, roundSeconds = 60, breakSeconds = 60, startTimes = listOf("12:00")))
+        scheduler.tickAt(noon)
+        loaded += arena("capture", emptyList())
+        scheduler.onArenasLoaded(setOf("capture"))
+        assertTrue(store.pendingClaims("wait-world:").isEmpty())
+        verify(exactly = 0) { koth.queueStart(any(), any(), any(), any(), any()) }
+    }
+
     private fun mockKoth(): KothService = mockk(relaxed = true) {
         every { queueStart(any(), any(), any(), any(), any()) } returns true
     }
@@ -354,14 +459,18 @@ class ScheduleServiceTest {
         discordMinutes: Int = 0,
         discordWarnings: MutableList<Pair<String, Int>> = mutableListOf(),
         globalTimes: List<String> = emptyList(),
+        configured: Map<String, ArenaConfig> = emptyMap(),
+        blitz: BlitzConfig = BlitzConfig(),
     ) = ScheduleService(
         cfgLoader = {
             EnthusiaKothConfig(
+                arenas = configured,
                 schedule = ScheduleConfig(
                     enabled = enabled,
                     zone = zone,
                     preStartWarningSeconds = 300,
                     times = globalTimes,
+                    blitz = blitz,
                 ),
             )
         },

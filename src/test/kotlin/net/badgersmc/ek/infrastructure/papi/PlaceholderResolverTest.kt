@@ -34,6 +34,9 @@ class PlaceholderResolverTest {
     fun `player win parsing is case-insensitive and uses canonical arena id`() {
         val resolver = resolver()
         assertEquals("7", resolver.resolve(player, "wins"))
+        // Guild wins are their own placeholder: the player's guild total, 0 without a guild.
+        assertEquals("11", resolver.resolve(player, "guild_wins"))
+        assertEquals("0", resolver.resolve(secondPlayer, "guild_wins"))
         assertEquals("3", resolver.resolve(player, "wins_capture"))
         assertEquals("3", resolver.resolve(player, "WINS_CAPTURE"))
         assertEquals("3", resolver.resolve(player, "WiNs_CaPtUrE"))
@@ -142,6 +145,7 @@ class PlaceholderResolverTest {
             totalWins = { totals[it] ?: 0 },
             arenaWins = { key, arena -> if (key == "solo:$player" && arena == "capture") 3 else 0 },
             allWins = { totals },
+            playerGuild = { if (it == player) guild else null },
             playerName = {
                 when (it) {
                     player -> "Lincoln"

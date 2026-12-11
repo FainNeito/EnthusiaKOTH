@@ -38,9 +38,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class KothGuiHolder(
-    val arenaIds: List<String>,
-    val modeSlot: Int,
+class KothGuiHolder internal constructor(
+    internal val layout: ArenaMenuLayout,
+    val browseOnly: Boolean,
     var teamMode: TeamMode = TeamMode.SOLO,
 ) : InventoryHolder {
     lateinit var backingInventory: Inventory
@@ -48,8 +48,12 @@ class KothGuiHolder(
 }
 
 /** The confirmation step between clicking an arena and paying to start it. */
+private val LAYOUT_ACTIONS = listOf("list", "use", "save", "import", "preview", "rename", "delete", "rotation")
+
 class KothStartConfirmHolder(val arenaId: String, val teamMode: TeamMode) : InventoryHolder {
     lateinit var backingInventory: Inventory
+    /** Set by the first Start click, so a double click can never ask to start (and pay) twice. */
+    var started = false
     override fun getInventory(): Inventory = backingInventory
     companion object { const val START_SLOT = 11; const val BACK_SLOT = 15 }
 }
@@ -127,7 +131,7 @@ class KothCommand(
                 val (base, blocks, built) = service.status(arena)
                 sender.sendMessage(lang.msg("arena-build.status", "arena" to arena,
                     "base" to if (base) "saved" else "not saved",
-                    "build" to (blocks?.let { "%,d blocks".format(it) } ?: "not recorded"),
+                    "build" to (blocks?.let { "%,d blocks".format(it) + (service.activeLayout(arena)?.let { layout -> " ($layout)" } ?: "") } ?: "not recorded"),
                     "state" to if (built) "built form" else "base form"))
             }
             else -> sender.sendMessage(lang.msg("arena-build.usage"))
@@ -158,6 +162,77 @@ class KothCommand(
                 KothSoundPlayer.play(plugin, listOf(sender), notes)
             }
             if (index == 0) play.run() else plugin.server.scheduler.runTaskLater(plugin, play, index * 100L)
+        }
+    }
+
+    /** /ekoth layout <action> <arena> ..., or null when the line is not a layout command. */
+    internal fun layoutTabOptions(sender: CommandSender, args: Array<out String>): List<String>? {
+        if (args.getOrNull(0)?.lowercase() !in setOf("layout", "layouts") || args.size < 2) return null
+        if (!sender.hasPermission("enthusiakoth.admin")) return emptyList()
+        val action = args[1].lowercase()
+        val arena = args.getOrNull(2)?.let { requested -> arenas().keys.firstOrNull { it.equals(requested, true) } }
+        val names = arena?.let { arenaBuild()?.layoutNames(it) }.orEmpty()
+        val options = when (args.size) {
+            2 -> LAYOUT_ACTIONS
+            3 -> arenas().keys.sorted()
+            4 -> when (action) {
+                "use", "preview", "rename", "delete" -> names
+                "rotation" -> net.badgersmc.ek.application.LayoutRotation.entries.map { it.id }
+                "save", "import" -> listOf("<name>")
+                else -> emptyList()
+            }
+            5 -> when (action) { "import" -> SchematicReader.names(); "rename" -> listOf("<new-name>"); else -> emptyList() }
+            else -> emptyList()
+        }
+        return options.filter { it.startsWith(args.last(), true) }
+    }
+
+    /** /ekoth layout: the named designs an arena can build, imported from schematics or recorded in place. */
+    private fun arenaLayout(sender: CommandSender, args: Array<out String>) {
+        if (!sender.hasPermission("enthusiakoth.admin")) { sender.sendMessage(lang.msg("command.error.no_permission")); return }
+        val service = arenaBuild() ?: return
+        val action = args.getOrNull(1)?.lowercase()
+        val arena = args.getOrNull(2)?.let { requested -> arenas().keys.firstOrNull { it.equals(requested, true) } }
+        if (action !in LAYOUT_ACTIONS || arena == null) { sender.sendMessage(lang.msg("arena-layout.usage")); return }
+        val name = args.getOrNull(3)?.lowercase()
+        fun say(key: String, count: Int = 0, layout: String? = name, schematic: String = "", reason: String = "") = sender.sendMessage(lang.msg(key,
+            "arena" to arena, "count" to "%,d".format(count), "limit" to "%,d".format(cfgLoader().arenaBuild.maxBlocks),
+            "name" to (layout ?: ""), "schematic" to schematic, "reason" to reason))
+        fun reply(result: ArenaBuildService.Result, done: String, count: Int = 0, layout: String? = name, schematic: String = "", reason: String = "") =
+            say(if (result == ArenaBuildService.Result.DONE) done else "arena-build.error.${result.name.lowercase().replace('_', '-')}",
+                count, layout, schematic, reason)
+        // Each action takes a fixed number of words, so "rename summit old Two Words" is refused rather than half read.
+        val words = mapOf("list" to 3..3, "use" to 4..4, "save" to 4..4, "import" to 5..5, "preview" to 3..4,
+            "rename" to 5..5, "delete" to 4..4, "rotation" to 4..4).getValue(action!!)
+        if (args.size !in words) { sender.sendMessage(lang.msg("arena-layout.usage")); return }
+        when (action) {
+            "list" -> {
+                val layouts = service.layouts(arena)
+                if (layouts.isEmpty()) { say("arena-layout.none"); return }
+                say("arena-layout.list-header", layouts.size, reason = lang.raw("arena-layout.rotation-name-${service.rotation(arena).id}"))
+                layouts.forEach { say(if (it.active) "arena-layout.list-entry-active" else "arena-layout.list-entry", it.blocks, it.name) }
+            }
+            "use" -> {
+                val was = service.rotation(arena)
+                reply(service.useLayout(arena, name!!), "arena-layout.used")
+                if (was != net.badgersmc.ek.application.LayoutRotation.FIXED && service.activeLayout(arena) == name) say("arena-layout.now-fixed")
+            }
+            "save" -> service.recordBuild(arena, name).let { (result, count) -> reply(result, "arena-layout.saved", count) }
+            "import" -> {
+                val schematic = args.getOrNull(4) ?: run { sender.sendMessage(lang.msg("arena-layout.usage")); return }
+                val outcome = service.importLayout(arena, name!!, schematic)
+                reply(outcome.result, "arena-layout.imported", outcome.count, schematic = schematic, reason = outcome.detail)
+            }
+            "preview" -> service.preview(arena, name).let { (result, count) -> reply(result, "arena-build.previewing", count) }
+            "rename" -> {
+                val to = args.getOrNull(4)?.lowercase() ?: run { sender.sendMessage(lang.msg("arena-layout.usage")); return }
+                reply(service.renameLayout(arena, name!!, to), "arena-layout.renamed", layout = to, reason = name)
+            }
+            "delete" -> reply(service.deleteLayout(arena, name!!), "arena-layout.deleted")
+            "rotation" -> {
+                val rotation = net.badgersmc.ek.application.LayoutRotation.parse(name) ?: run { sender.sendMessage(lang.msg("arena-layout.usage")); return }
+                reply(service.setRotation(arena, rotation), "arena-layout.rotation-${rotation.id}")
+            }
         }
     }
 
@@ -244,6 +319,10 @@ class KothCommand(
                 } else sender.sendMessage(lang.msg("crown.sacrifice-refused"))
             }
             "help" -> sendHelp(sender, args.getOrNull(1).equals("all", true))
+            "payouts" -> {
+                if (!sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("command.error.no_permission"))
+                else legacyPayoutCommand(sender, kothService.legacyRewards, args.drop(1))
+            }
             "reply" -> if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player")) else {
                 val text = args.drop(1).joinToString(" ")
                 val setupAt = setup?.promptOpenedAt(sender.uniqueId)
@@ -268,11 +347,12 @@ class KothCommand(
             } else sender.sendMessage(lang.msg("command.error.not_a_player"))
             "info" -> arenaInfo(sender, args.getOrNull(1))
             "tp" -> arenaTeleport(sender, args.getOrNull(1))
-            "gui" -> gui(sender)
+            "gui" -> gui(sender, browseOnly = args.getOrNull(1).equals("view", true))
             "schedule" -> schedule(sender)
             "blitz" -> blitz(sender)
             "hologram", "holo" -> hologram(sender, args)
             "build" -> arenaBuild(sender, args)
+            "layout", "layouts" -> arenaLayout(sender, args)
             "sound", "sounds" -> previewSound(sender, args.getOrNull(1))
             "leaderboard", "lb", "top" -> top(sender, args.getOrNull(2)?.toIntOrNull() ?: args.getOrNull(1)?.toIntOrNull() ?: 1, args.getOrNull(1)?.takeIf { it.toIntOrNull() == null } ?: "lifetime")
             "stats" -> stats(sender, args.getOrNull(1))
@@ -303,6 +383,7 @@ class KothCommand(
         crownTabOptions(sender, args)?.let { return it.toMutableList() }
         hologramTabOptions(sender, args)?.let { return it.toMutableList() }
         buildTabOptions(sender, args)?.let { return it.toMutableList() }
+        layoutTabOptions(sender, args)?.let { return it.toMutableList() }
         val admin = sender.hasPermission("enthusiakoth.admin")
         val arenaIds = arenas().keys.sorted()
         val players = { Bukkit.getOnlinePlayers().map { it.name }.sorted() }
@@ -315,7 +396,7 @@ class KothCommand(
                 if (canStartFromCommand(sender)) add("start")
                 if (canStartPrivate(sender) || canJoinPrivate(sender)) add("private")
                 if (admin) addAll(listOf("setup", "manage", "schedules", "rewards", "displays", "stop", "status", "lock", "holds", "reviewmatch",
-                    "reports", "reconcile", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "sound", "reply", "reload"))
+                    "reports", "reconcile", "payouts", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "layout", "sound", "reply", "reload"))
             }
             2 -> when (sub) {
                 "start" -> if (canStartFromCommand(sender)) arenaIds else emptyList()
@@ -372,8 +453,11 @@ class KothCommand(
         if (sender.hasPermission("enthusiakoth.start.advanced") || sender.hasPermission("enthusiakoth.admin")) add("advanced")
     }
 
-    private fun canStartFromCommand(sender: CommandSender): Boolean = sender.hasPermission("enthusiakoth.start.basic") ||
-        sender.hasPermission("enthusiakoth.start.advanced") || sender.hasPermission("enthusiakoth.admin")
+    private fun isConsole(sender: CommandSender) = sender is org.bukkit.command.ConsoleCommandSender ||
+        sender is org.bukkit.command.RemoteConsoleCommandSender
+
+    private fun canStartFromCommand(sender: CommandSender): Boolean = isConsole(sender) ||
+        sender.hasPermission("enthusiakoth.admin") || (sender is Player && sender.hasStartTier())
 
     /** Each line can be clicked to put the command in the chat box, ready to finish. */
     private fun sendHelp(sender: CommandSender, detailed: Boolean = false) {
@@ -386,7 +470,7 @@ class KothCommand(
                 .append(Component.text(" - $description", MenuStyle.CREAM)))
         }
         row("/ekoth", "Open the KOTH menu")
-        row("/ekoth gui", "See the arenas and start one")
+        row("/ekoth gui", "Browse KOTH arenas")
         row("/ekoth schedule", "When the next events start")
         row("/ekoth blitz", "The next weekend blitz, round by round")
         row("/ekoth leaderboard [daily|weekly|season]", "Leaderboard")
@@ -400,8 +484,10 @@ class KothCommand(
         row("/ekoth stop [arena]", "End a running KOTH")
         row("/ekoth hologram <create|move|remove|list>", "Place live KOTH holograms")
         row("/ekoth build <arena> <base|save|edit|preview|status|clear>", "Arenas that build themselves when a KOTH starts")
+        row("/ekoth layout <list|use|save|import|preview|rename|delete|rotation> <arena>", "Named designs an arena can build")
         row("/ekoth sound <start|capture|lost|victory|all>", "Hear a KOTH sound as players do")
         row("/ekoth holds", "Matches waiting for review")
+        row("/ekoth payouts", "Review unsettled legacy reward operations")
         if (!detailed) { row("/ekoth help all", "Every staff command"); return }
         row("/ekoth reviewmatch <match> <approve|reject> <note>", "Decide a held match")
         row("/ekoth reports <match>", "Full report for one match")
@@ -417,27 +503,27 @@ class KothCommand(
         row("/ekoth reload [force]", "Reload the configuration")
     }
 
-    private fun gui(sender: CommandSender, mode: TeamMode = TeamMode.SOLO) {
+    private fun gui(sender: CommandSender, mode: TeamMode = TeamMode.SOLO, browseOnly: Boolean = false, page: Int = 0) {
         if (sender !is Player) {
             sender.sendMessage(lang.msg("command.error.not_a_player"))
             return
         }
-        val allArenaIds = arenas().keys.sorted()
-        val size = ((allArenaIds.size + 1 + 8) / 9).coerceIn(1, 6) * 9
-        val modeSlot = size - 1
-        val arenaIds = allArenaIds.take(modeSlot)
-        val holder = KothGuiHolder(arenaIds, modeSlot, mode)
-        val inventory = Bukkit.createInventory(holder, size, lang.msg("command.gui.title"))
+        val canStart = !browseOnly && canStartFromMenu(sender)
+        val layout = ArenaMenuLayout.create(arenas().keys.sorted(), page, canStart)
+        val holder = KothGuiHolder(layout, browseOnly, mode)
+        val inventory = Bukkit.createInventory(holder, layout.size, lang.msg("command.gui.title"))
         holder.backingInventory = inventory
-        val canStart = canStartFromMenu(sender)
-        arenaIds.forEachIndexed { slot, id -> inventory.setItem(slot, arenaItem(id, canStart)) }
-        inventory.setItem(modeSlot, teamModeItem(holder.teamMode))
+        layout.arenasBySlot.forEach { (slot, id) -> inventory.setItem(slot, arenaItem(id, canStart)) }
+        if (layout.arenasBySlot.isEmpty()) inventory.setItem(4, MenuStyle.item(Material.MAP, lang.msg("command.gui.empty")))
+        layout.modeSlot?.let { inventory.setItem(it, teamModeItem(holder.teamMode)) }
+        layout.previousSlot?.let { inventory.setItem(it, MenuStyle.item(Material.ARROW, lang.msg("command.gui.previous"))) }
+        layout.nextSlot?.let { inventory.setItem(it, MenuStyle.item(Material.ARROW, lang.msg("command.gui.next"))) }
         MenuStyle.fill(inventory)
         sender.openInventory(inventory)
     }
 
     private fun canStartFromMenu(player: Player): Boolean = cfgLoader().manualStart.enabled &&
-        (player.hasPermission("enthusiakoth.start.basic") || player.hasPermission("enthusiakoth.start.advanced"))
+        player.hasStartTier()
 
     /** Running arenas glow and show who holds them; idle ones say whether a click starts them. */
     private fun arenaItem(id: String, canStart: Boolean): ItemStack {
@@ -597,8 +683,8 @@ class KothCommand(
         if (!sender.hasPermission("enthusiakoth.admin")) { sender.sendMessage(lang.msg("command.error.no_permission")); return }
         val arena = cfgLoader().arenas[id] ?: run { sender.sendMessage(lang.msg("staff.error.arena")); return }
         sender.sendMessage(lang.arenaMsg("staff.info", "value" to net.badgersmc.ek.domain.ArenaName.resolve(id!!, arena.displayName).arenaComponent().append(Component.text(" (ID: $id) | ${arena.family} | enabled=${arena.enabled} | ${arena.world} ${arena.center.x}, ${arena.center.y}, ${arena.center.z}"))))
-        sender.sendMessage(lang.msg("staff.info", "value" to "duration=${arena.durationSeconds}s | capture=${arena.captureSeconds}s | leave=${arena.leaveBehavior} | inventory=${arena.keepInventory} | XP=${arena.keepExperience}"))
-        sender.sendMessage(lang.msg("staff.info", "value" to "region=${arena.worldGuardRegion ?: "native"} | radius=${arena.radius} | schedule=${arena.schedule} | ${cfgLoader().timezone.id}"))
+        sender.sendMessage(lang.msg("staff.info", "value" to "duration=${arena.durationSeconds}s | capture=${arena.captureSeconds}s | leave=${arena.leaveBehavior} | inventory=${arena.keepInventory} | XP=${arena.keepExperience} | allies-help=${arena.alliesHelp}"))
+        sender.sendMessage(lang.msg("staff.info", "value" to "region=${arena.worldGuardRegion ?: "native"} | radius=${arena.radius} | shape=${arena.captureShape} | schedule=${arena.schedule} | ${cfgLoader().timezone.id}"))
         sender.sendMessage(lang.msg("staff.info", "value" to "money=${cfgLoader().rewards[arena.rewardFamily ?: arena.family]} | fixed=${arena.rewards} | chance=${arena.chancedRewards}"))
         sender.sendMessage(lang.msg("staff.info", "value" to "rules=${cfgLoader().rules.rules[arena.family]} | event=${kothService.eventForArena(id!!)?.state ?: "idle"}"))
     }
@@ -631,16 +717,29 @@ class KothCommand(
             sender.sendMessage(lang.msg("command.error.player_not_found"))
             return
         }
-        val wins = stats.totalWins("solo:${player.uniqueId}")
+        val wins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.SOLO, player.uniqueId).storageKey())
         sender.sendMessage(
-            if (sender == player) lang.msg("command.error.stats_self", "wins" to wins.toString())
-            else lang.msg("command.error.stats_other", "player" to player.name, "wins" to wins.toString()),
+            if (sender == player) lang.msg("command.error.stats_solo_self", "wins" to wins.toString())
+            else lang.msg("command.error.stats_solo_other", "player" to player.name, "wins" to wins.toString()),
         )
+        // A member can belong to more than one guild. Never pick one by iteration order.
+        val guildIds = runCatching { guilds.playerGuildIds(player.uniqueId) }.getOrDefault(emptySet())
+        val namedGuilds = guildIds.map { id ->
+            id to (runCatching { guilds.guildName(id) }.getOrNull() ?: id.toString().take(8))
+        }.sortedWith(compareBy({ it.second.lowercase() }, { it.first }))
+        for ((guildId, guildName) in namedGuilds) {
+            val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
+            sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
+        }
     }
 
     private data class ParsedStartOptions(val tier: StartTier?, val teamMode: TeamMode)
 
     private fun start(sender: CommandSender, arenaId: String, optionArgs: List<String>) {
+        if (!canStartFromCommand(sender)) {
+            sender.sendMessage(lang.msg("command.error.no_permission_start"))
+            return
+        }
         val arena = arenas()[arenaId]
         if (arena == null) {
             sender.sendMessage(lang.msg("command.error.koth_not_found", "koths" to arenas().keys.joinToString(", ")))
@@ -648,7 +747,7 @@ class KothCommand(
         }
         val options = parseStartOptions(sender, optionArgs) ?: return
         val source = when {
-            sender !is Player -> StartSource.CONSOLE
+            isConsole(sender) -> StartSource.CONSOLE
             sender.hasPermission("enthusiakoth.admin") -> StartSource.ADMIN_COMMAND
             else -> StartSource.PLAYER_COMMAND
         }
@@ -697,7 +796,7 @@ class KothCommand(
 
     private fun startActor(sender: CommandSender) = StartActor(
         playerId = (sender as? Player)?.uniqueId,
-        isConsole = sender !is Player,
+        isConsole = isConsole(sender),
         isAdmin = sender.hasPermission("enthusiakoth.admin"),
         canStartBasic = sender.hasPermission("enthusiakoth.start.basic"),
         canStartAdvanced = sender.hasPermission("enthusiakoth.start.advanced"),
@@ -984,27 +1083,56 @@ class KothCommand(
     }
 
     fun handleGuiClick(player: Player, slot: Int, holder: KothGuiHolder) {
-        if (slot == holder.modeSlot) {
-            holder.teamMode = if (holder.teamMode == TeamMode.SOLO) TeamMode.GUILD else TeamMode.SOLO
-            holder.backingInventory.setItem(holder.modeSlot, teamModeItem(holder.teamMode))
+        val layout = holder.layout
+        val destination = when (slot) {
+            layout.previousSlot -> layout.page - 1
+            layout.nextSlot -> layout.page + 1
+            else -> null
+        }
+        if (destination != null) {
+            plugin.server.scheduler.runTask(plugin, Runnable {
+                if (player.isOnline && player.openInventory.topInventory.holder === holder)
+                    gui(player, holder.teamMode, holder.browseOnly, destination)
+            })
             return
         }
-        val arenaId = holder.arenaIds.getOrNull(slot) ?: return
-        if (arenas()[arenaId] == null || kothService.eventForArena(arenaId) != null || !canStartFromMenu(player)) return
+        if (layout.modeSlot == null) return // A read-only inventory has no start actions, even after a later grant.
+        if (!canStartFromMenu(player)) {
+            plugin.server.scheduler.runTask(plugin, Runnable {
+                if (player.isOnline && player.openInventory.topInventory.holder === holder)
+                    gui(player, holder.teamMode, holder.browseOnly, layout.page)
+            })
+            return
+        }
+        if (slot == layout.modeSlot) {
+            holder.teamMode = if (holder.teamMode == TeamMode.SOLO) TeamMode.GUILD else TeamMode.SOLO
+            holder.backingInventory.setItem(slot, teamModeItem(holder.teamMode))
+            return
+        }
+        val arenaId = layout.arenasBySlot[slot] ?: return
+        if (arenas()[arenaId] == null || kothService.eventForArena(arenaId) != null) return
         // Inventory replacement happens next tick, outside the click transaction.
-        plugin.server.scheduler.runTask(plugin, Runnable { if (player.isOnline) confirmStart(player, arenaId, holder.teamMode) })
+        plugin.server.scheduler.runTask(plugin, Runnable {
+            if (player.isOnline && player.openInventory.topInventory.holder === holder && canStartFromMenu(player))
+                confirmStart(player, arenaId, holder.teamMode)
+        })
     }
 
     fun handleConfirmClick(player: Player, slot: Int, holder: KothStartConfirmHolder) {
         when (slot) {
-            KothStartConfirmHolder.START_SLOT -> plugin.server.scheduler.runTask(plugin, Runnable {
+            KothStartConfirmHolder.START_SLOT -> if (!holder.started) { holder.started = true; plugin.server.scheduler.runTask(plugin, Runnable {
+                if (!player.isOnline || player.openInventory.topInventory.holder !== holder) return@Runnable
                 val arena = arenas()[holder.arenaId]
                 player.closeInventory()
-                if (arena == null || !player.isOnline) return@Runnable
+                if (arena == null) return@Runnable
+                if (!canStartFromMenu(player)) {
+                    player.sendMessage(lang.msg("command.error.no_permission_start"))
+                    return@Runnable
+                }
                 val result = startService.start(StartRequest(actor = startActor(player), arena = arena, source = StartSource.GUI,
                     tier = StartTier.BASIC, teamMode = holder.teamMode))
                 sendStartResult(player, holder.arenaId, result, true)
-            })
+            }) }
             KothStartConfirmHolder.BACK_SLOT -> plugin.server.scheduler.runTask(plugin, Runnable { if (player.isOnline) gui(player, holder.teamMode) })
         }
     }

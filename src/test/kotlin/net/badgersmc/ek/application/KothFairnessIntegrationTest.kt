@@ -21,6 +21,9 @@ import java.util.UUID
 private val TRIUMPH_DELAYS = net.badgersmc.ek.config.VICTORY_TRIUMPH.map { it.delayTicks }.filter { it > 0L }
 
 class KothFairnessIntegrationTest {
+    @org.junit.jupiter.api.io.TempDir lateinit var payoutDirectory: java.io.File
+    private fun payoutJournal() = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(
+        org.sqlite.SQLiteDataSource().apply { url="jdbc:sqlite:${payoutDirectory.resolve("payouts.db")}" }).also { it.init() }
     private val now = Instant.parse("2026-10-08T16:00:00Z")
     private val guild = UUID.randomUUID()
     private val capper = mockk<Player>(relaxed = true)
@@ -62,12 +65,120 @@ class KothFairnessIntegrationTest {
             discordWebhook = mockk(relaxed = true), zoneBorderService = mockk(relaxed = true), lang = lang,
             arenaResolver = { null }, queueStore = InMemoryEventQueueStore(), clock = Clock.fixed(now, ZoneOffset.UTC),
             logger = { _, _ -> }, notificationsEnabled = { !mute || it !== idle },
+            legacyRewards = payoutJournal(),
+            objectiveMarkerService = mockk(relaxed = true),
             captureAudience = { _, player -> !localAudience || player in localPlayers },
             scheduleSound = { delay, action -> delayedSounds.add(delay to action); Unit },
         )
     }
     private fun arena() = KothArena("capture", "capture", zone, durationSeconds = 60,
         captureSeconds = 1, rewards = listOf("give {CONTRIBUTORS} diamond 1"))
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "score", "moving", "conquest"])
+    fun `a sole direct ally keeps the incumbent scoring without becoming a contributor`(family: String) {
+        val world = mockk<org.bukkit.World>()
+        every { world.name } returns "hill"
+        every { Bukkit.getWorld("hill") } returns world
+        val inside = org.bukkit.Location(world, 0.0, 80.0, 0.0)
+        val outside = org.bukkit.Location(world, 100.0, 80.0, 100.0)
+        val point = CaptureZone("hill", "hill", org.bukkit.Location(world, -2.0, 75.0, -2.0),
+            org.bukkit.Location(world, 2.0, 85.0, 2.0))
+        val allyGuild = UUID.randomUUID()
+        val stranger = mockk<Player>(relaxed = true)
+        val strangerId = UUID.randomUUID()
+        every { stranger.uniqueId } returns strangerId
+        every { stranger.name } returns "Opponent"
+        every { guilds.playerGuildId(stranger) } returns UUID.randomUUID()
+        every { guilds.playerGuildId(idle) } returns allyGuild
+        every { guilds.allianceGraph() } returns mapOf(allyGuild to setOf(guild))
+        val players = listOf(capper, idle, stranger)
+        var occupants = setOf(capper)
+        every { Bukkit.getOnlinePlayers() } returns players
+        players.forEach { p ->
+            every { p.world } returns world
+            every { p.location } answers { if (p in occupants) inside else outside }
+            every { p.gameMode } returns GameMode.SURVIVAL
+            every { p.isDead } returns false
+            every { p.isValid } returns true
+        }
+        val s = service()
+        assertTrue(s.startEvent(arena().copy(family = family, zone = point, captureSeconds = 60,
+            alliesHelp = true, leaveBehavior = CaptureLeaveBehavior.PAUSE, movingSquareSize = 2.0,
+            captureSpeedBonuses = mapOf(2 to 3.0)), teamMode = TeamMode.GUILD))
+        val e = s.activeEvent!!
+        val holder = TeamId(TeamMode.GUILD, guild)
+        val helper = TeamId(TeamMode.GUILD, allyGuild)
+        repeat(2) { s.tick() }
+        val ownScore = e.scores.getValue(holder)
+        val ownContribution = e.scoringParticipation.snapshot()
+        assertEquals(setOf(capper.uniqueId), ownContribution.getValue(holder).keys)
+        // The holder stays online but steps off. Only its direct ally is physically capturing.
+        occupants = setOf(idle)
+        repeat(2) { s.tick() }
+        assertEquals(holder, e.currentController)
+        assertEquals(mapOf(holder to ownScore + 2.0), e.scores)
+        assertEquals(ownContribution, e.scoringParticipation.snapshot())
+        assertEquals(1, e.scoringParticipation.teamCount())
+        occupants = setOf(idle, capper)
+        s.tick()
+        val scoreBeforeContest = e.scores.toMap()
+        assertEquals(ownScore + 2.0 + (if (family == "conquest") 3.0 else 1.0), e.scores[holder])
+        occupants = setOf(idle, stranger)
+        s.tick()
+        assertNull(e.currentController)
+        assertEquals(scoreBeforeContest, e.scores)
+        assertEquals(2, e.scoringParticipation.teamCount())
+        occupants = emptySet()
+        s.tick()
+        assertNull(e.currentController)
+        occupants = setOf(idle)
+        s.tick()
+        assertEquals(helper, e.currentController) // Once control was actually lost, it is a new capture.
+    }
+
+    @Test fun `alliances do not transfer a lone helper's capture when disabled or unavailable`() {
+        val allyGuild = UUID.randomUUID()
+        every { guilds.playerGuildId(idle) } returns allyGuild
+        every { idle.isValid } returns true
+        every { idle.isDead } returns false
+        every { idle.gameMode } returns GameMode.SURVIVAL
+        every { zone.contains(idle.location) } returns true
+        var pointPlayer = capper
+        every { Bukkit.getOnlinePlayers() } answers { listOf(pointPlayer) }
+        for (helpEnabled in listOf(false, true)) {
+            every { guilds.allianceGraph() } returns if (helpEnabled) null else mapOf(guild to setOf(allyGuild))
+            pointPlayer = capper
+            val s = service()
+            assertTrue(s.startEvent(arena().copy(captureSeconds = 10, alliesHelp = helpEnabled), teamMode = TeamMode.GUILD))
+            s.tick()
+            pointPlayer = idle
+            s.tick()
+            assertEquals(TeamId(TeamMode.GUILD, allyGuild), s.activeEvent!!.currentController)
+        }
+    }
+
+    @Test fun `a helper can finish capture but only the actual holder and its contributor win`() {
+        val allyGuild = UUID.randomUUID()
+        every { guilds.playerGuildId(idle) } returns allyGuild
+        every { guilds.allianceGraph() } returns mapOf(guild to setOf(allyGuild))
+        every { idle.isValid } returns true
+        every { idle.isDead } returns false
+        every { idle.gameMode } returns GameMode.SURVIVAL
+        var pointPlayer = capper
+        every { zone.contains(capper.location) } answers { pointPlayer == capper }
+        every { zone.contains(idle.location) } answers { pointPlayer == idle }
+        val s = service()
+        assertTrue(s.startEvent(arena().copy(captureSeconds = 2, alliesHelp = true), teamMode = TeamMode.GUILD))
+        s.tick(); s.tick() // Enter, then earn one second and qualify the holder's own contributor.
+        pointPlayer = idle
+        s.tick()
+        assertNull(s.activeEvent)
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
+        verify(exactly = 0) { stats.recordWin(any(), "guild:$allyGuild", any(), any()) }
+        verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Capper diamond 1") }
+        verify(exactly = 0) { Bukkit.dispatchCommand(any(), "give Idle diamond 1") }
+    }
+
     @Test fun `winning tick qualifies capper without rewarding idle guild member`() {
         val service = service()
         assertTrue(service.startEvent(arena(), teamMode = TeamMode.GUILD))
@@ -76,7 +187,7 @@ class KothFairnessIntegrationTest {
         assertNull(service.activeEvent)
         verify(exactly = 1) { Bukkit.dispatchCommand(any(), "give Capper diamond 1") }
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), "give Idle diamond 1") }
-        verify(exactly = 1) { stats.incrementWin("guild:$guild", "capture") }
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
     }
     @Test fun `minimum participating teams withholds reward and win credit`() {
         val service = service(minimumTeams = 2)
@@ -84,7 +195,7 @@ class KothFairnessIntegrationTest {
         service.tick(); service.tick()
         assertNull(service.activeEvent)
         verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
-        verify(exactly = 0) { stats.incrementWin(any(), any()) }
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
         // The side that held the point is told why it did not win.
         verify(atLeast = 1) { capper.sendMessage(Component.text("koth.no_winner_sides")) }
         verify(exactly = 0) { capper.sendMessage(Component.text("koth.no_winner")) }
@@ -279,5 +390,50 @@ class KothFairnessIntegrationTest {
             service.tick()
             heardLost(capper, 1)
         }
+    }
+
+    @Test fun `the lost note waits out the cooldown when a holder loses the point again at once`() {
+        val service = service()
+        assertTrue(service.startEvent(arena().copy(captureSeconds = 31), teamMode = TeamMode.GUILD))
+        service.tick()
+        every { zone.contains(capper.location) } returns false
+        service.tick()
+        every { zone.contains(capper.location) } returns true
+        service.tick()
+        every { zone.contains(capper.location) } returns false
+        service.tick()
+        // The test clock never moves, so the second loss falls inside sounds.control-cooldown-seconds.
+        heardLost(capper, 1)
+    }
+    /** Capper's guild holds the point; Idle, in [otherGuild], joins it a tick later. Returns whether the event is still running. */
+    private fun allyJoins(alliesHelp: Boolean, allied: Boolean): Boolean {
+        val otherGuild = UUID.randomUUID()
+        idleCanCapture()
+        every { guilds.playerGuildId(idle) } returns otherGuild
+        every { guilds.guildName(otherGuild) } returns "Other"
+        every { guilds.allianceGraph() } returns if (allied) mapOf(guild to setOf(otherGuild), otherGuild to setOf(guild)) else emptyMap()
+        val service = service()
+        assertTrue(service.startEvent(arena().copy(captureSeconds = 3, contestWhenMultipleCappers = true, alliesHelp = alliesHelp),
+            teamMode = TeamMode.GUILD))
+        service.tick() // Capper takes the point
+        every { zone.contains(idle.location) } returns true
+        repeat(5) { service.tick() }
+        return service.activeEvent != null
+    }
+
+    @Test fun `with allies-help on an allied guild on the point helps the holder win`() {
+        assertFalse(allyJoins(alliesHelp = true, allied = true))
+        verify(exactly = 1) { stats.recordWin(any(), "guild:$guild", "capture", any()) }
+        verify(exactly = 0) { stats.recordWin(any(), match { it != "guild:$guild" }, any(), any()) }
+    }
+
+    @Test fun `with allies-help off an allied guild contests the holder`() {
+        assertTrue(allyJoins(alliesHelp = false, allied = true))
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
+    }
+
+    @Test fun `allies-help does not stop a guild that is not allied from contesting`() {
+        assertTrue(allyJoins(alliesHelp = true, allied = false))
+        verify(exactly = 0) { stats.recordWin(any(), any(), any(), any()) }
     }
 }

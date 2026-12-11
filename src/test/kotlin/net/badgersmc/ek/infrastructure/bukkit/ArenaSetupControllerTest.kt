@@ -113,7 +113,7 @@ class ArenaSetupControllerTest {
         retained[id] = draft
         val before = draft.arena
         // Each slot is a control on another page (or Mode, which only a new arena may change), so it must do nothing here.
-        for ((page, hidden) in listOf(ArenaSetupPage.AREA to 25, ArenaSetupPage.REVIEW to 25, ArenaSetupPage.RULES to 22, ArenaSetupPage.REVIEW to 8, ArenaSetupPage.RULES to 8, ArenaSetupPage.REVIEW to 19)) {
+        for ((page, hidden) in listOf(ArenaSetupPage.AREA to 25, ArenaSetupPage.REVIEW to 25, ArenaSetupPage.RULES to 26, ArenaSetupPage.REVIEW to 8, ArenaSetupPage.RULES to 8, ArenaSetupPage.REVIEW to 19)) {
             val holder = ArenaSetupHolder(id, draft, editorPage = page)
             val top = mockk<Inventory>(relaxed = true)
             val event = mockk<InventoryClickEvent>(relaxed = true)

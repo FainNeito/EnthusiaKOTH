@@ -3,8 +3,8 @@ package net.badgersmc.ek.infrastructure.persistence
 import java.io.File
 import java.sql.Connection
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import java.time.Instant
+import java.util.UUID
 import javax.sql.DataSource
 
 class SqlStatsRepository(
@@ -17,20 +17,63 @@ class SqlStatsRepository(
     private data class ArenaKey(val entityKey: String, val arena: String)
     private data class FamilyKey(val entityKey: String, val family: String)
 
-    private data class TimedWin(val entity: String, val arena: String, val at: java.time.Instant)
-    private val timedWins = ConcurrentHashMap<java.util.UUID, TimedWin>()
-    /** A durable idempotent win journal. Legacy wins intentionally have no invented date. */
-    fun recordTimedWin(eventId: java.util.UUID, entityKey: String, arenaId: String, at: java.time.Instant) {
-        val win = TimedWin(entityKey, arenaId, at)
-        if (timedWins.containsKey(eventId)) return
+    private data class TimedWin(val entity: String, val arena: String, val at: Instant)
+    private val timedWins = ConcurrentHashMap<UUID, TimedWin>()
+
+    /**
+     * The event ID fences the journal and all three counters in the same SQLite transaction.
+     * Pre-journal wins retain their undated baseline; replaying an existing event never adds a win.
+     */
+    @Synchronized
+    fun recordWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant) {
+        val arena = ArenaKey(entityKey, arenaId.lowercase())
+        val family = FamilyKey(entityKey, familyResolver(arenaId).lowercase())
         dataSource.connection.use { connection ->
-            connection.prepareStatement("INSERT OR IGNORE INTO koth_win_history(event_id, entity_key, arena, won_at) VALUES(?, ?, ?, ?)").use { statement ->
-                statement.setString(1, eventId.toString()); statement.setString(2, entityKey)
-                statement.setString(3, arenaId); statement.setLong(4, at.toEpochMilli())
-                if (statement.executeUpdate() > 0) timedWins[eventId] = win
+            connection.autoCommit = false
+            try {
+                val inserted = connection.prepareStatement(
+                    "INSERT INTO koth_win_history(event_id, entity_key, arena, won_at) VALUES(?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING",
+                ).use { statement ->
+                    statement.setString(1, eventId.toString())
+                    statement.setString(2, entityKey)
+                    statement.setString(3, arenaId)
+                    statement.setLong(4, at.toEpochMilli())
+                    statement.executeUpdate() == 1
+                }
+                if (!inserted) {
+                    connection.rollback()
+                    return
+                }
+                val arenaWins = incrementCounter(connection,
+                    "INSERT INTO koth_stats(entity_key, koth_name, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, koth_name) DO UPDATE SET wins = MAX(koth_stats.wins + 1, excluded.wins) RETURNING wins",
+                    listOf(entityKey, arena.arena), arenaCache[arena] ?: 0)
+                val familyWins = incrementCounter(connection,
+                    "INSERT INTO koth_family_stats(entity_key, family, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, family) DO UPDATE SET wins = MAX(koth_family_stats.wins + 1, excluded.wins) RETURNING wins",
+                    listOf(entityKey, family.family), familyCache[family] ?: 0)
+                val totalWins = incrementCounter(connection,
+                    "INSERT INTO koth_totals(entity_key, wins) VALUES(?, ?) ON CONFLICT(entity_key) DO UPDATE SET wins = MAX(koth_totals.wins + 1, excluded.wins) RETURNING wins",
+                    listOf(entityKey), totalCache[entityKey] ?: 0)
+                connection.commit()
+                arenaCache[arena] = arenaWins
+                familyCache[family] = familyWins
+                totalCache[entityKey] = totalWins
+                timedWins[eventId] = TimedWin(entityKey, arenaId, Instant.ofEpochMilli(at.toEpochMilli()))
+            } catch (error: Throwable) {
+                connection.rollback()
+                throw error
             }
         }
     }
+
+    // A failed legacy import may still be supplying a larger, valid in-memory baseline.
+    // Grow from whichever is greater: that baseline or the most recently committed SQL value.
+    private fun incrementCounter(connection: Connection, sql: String, keys: List<String>, baseline: Int): Int =
+        connection.prepareStatement(sql).use { statement ->
+            keys.forEachIndexed { index, key -> statement.setString(index + 1, key) }
+            statement.setInt(keys.size + 1, Math.addExact(baseline, 1))
+            statement.executeQuery().use { result -> check(result.next()); result.getInt(1) }
+        }
+
     fun winsIn(window: net.badgersmc.ek.application.LeaderboardWindow): Map<String, Int> = timedWins.values
         .filter { window.contains(it.at) }.groupingBy { it.entity }.eachCount()
 
@@ -40,10 +83,6 @@ class SqlStatsRepository(
     private val legacyArenaOffsetCache = ConcurrentHashMap<ArenaKey, Int>()
     private val totalCache = ConcurrentHashMap<String, Int>()
     private val nameCache = ConcurrentHashMap<String, String>()
-    private val writer = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "EnthusiaKOTH-StatsWriter").apply { isDaemon = true }
-    }
-
     @Volatile
     var migrationOutcome: LegacyMigrationOutcome = LegacyMigrationOutcome.NotNeeded
         private set
@@ -68,13 +107,6 @@ class SqlStatsRepository(
         if (failure != null) installFallback(failure.fallbackRecords)
     }
 
-    fun incrementWin(entityKey: String, kothName: String) {
-        val family = familyResolver(kothName).lowercase()
-        arenaCache.merge(ArenaKey(entityKey, kothName.lowercase()), 1, Int::plus)
-        familyCache.merge(FamilyKey(entityKey, family), 1, Int::plus)
-        totalCache.merge(entityKey, 1, Int::plus)
-    }
-
     fun totalWins(entityKey: String): Int = totalCache[entityKey] ?: 0
 
     fun familyWins(entityKey: String, family: String): Int =
@@ -96,45 +128,28 @@ class SqlStatsRepository(
 
     fun maxPages(pageSize: Int = 10): Int = (allWins().size + pageSize - 1) / pageSize
 
-    fun save() {
-        val arenas = HashMap(arenaCache)
-        val families = HashMap(familyCache)
-        val totals = HashMap(totalCache)
-        val names = HashMap(nameCache)
-        writer.submit {
-            runCatching {
-                dataSource.connection.use { connection ->
-                    connection.autoCommit = false
-                    try {
-                        arenas.forEach { (key, wins) -> upsertArena(connection, key, wins) }
-                        families.forEach { (key, wins) -> upsertFamily(connection, key, wins) }
-                        totals.forEach { (entity, wins) -> upsertTotal(connection, entity, wins) }
-                        names.forEach { (entity, name) -> upsertName(connection, entity, name) }
-                        connection.commit()
-                    } catch (error: Throwable) {
-                        connection.rollback()
-                        throw error
-                    } finally {
-                        connection.autoCommit = true
-                    }
-                }
-            }.onFailure { logger("Failed to persist KOTH statistics snapshot", it) }
-        }
-    }
-
     fun shutdown() {
-        save()
-        writer.shutdown()
-        try {
-            if (!writer.awaitTermination(10, TimeUnit.SECONDS)) {
-                logger("KOTH statistics writer did not flush within 10 seconds; forcing shutdown", null)
-                writer.shutdownNow()
+        // Runtime wins already committed synchronously. Do not let a stale cache snapshot overwrite
+        // counters. Only a failed legacy import can leave undated names/baselines to flush.
+        val failure = migrationOutcome as? LegacyMigrationOutcome.Failed ?: return
+        runCatching {
+            dataSource.connection.use { connection ->
+                connection.autoCommit = false
+                try {
+                    failure.fallbackRecords.forEach { record ->
+                        upsertTotalMaximum(connection, record.entityKey, record.totalWins)
+                        record.familyWins.forEach { (family, wins) ->
+                            upsertFamilyMaximum(connection, FamilyKey(record.entityKey, family.lowercase()), wins)
+                        }
+                        upsertName(connection, record.entityKey, record.displayName)
+                    }
+                    connection.commit()
+                } catch (error: Throwable) {
+                    connection.rollback()
+                    throw error
+                }
             }
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            writer.shutdownNow()
-            logger("Interrupted while flushing KOTH statistics", interrupted)
-        }
+        }.onFailure { logger("Failed to persist legacy KOTH statistics fallback", it) }
     }
 
     private fun loadCaches() {
@@ -179,7 +194,7 @@ class SqlStatsRepository(
     private fun installFallback(records: List<LegacyStatsRecord>) {
         records.forEach { record ->
             // Merge the legacy baseline into the writable caches. New runtime wins then
-            // increment on top of that baseline and the next successful save persists
+            // increment on top of that baseline and the event transaction persists
             // the combined value, so a later migration cannot erase post-failure wins.
             totalCache.merge(record.entityKey, record.totalWins, ::maxOf)
             nameCache.putIfAbsent(record.entityKey, record.displayName)
@@ -285,38 +300,6 @@ class SqlStatsRepository(
         families.forEach { (key, wins) -> upsertFamilyMaximum(connection, key, wins) }
     }
 
-    private fun upsertArena(connection: Connection, key: ArenaKey, wins: Int) {
-        connection.prepareStatement(
-            "INSERT INTO koth_stats(entity_key, koth_name, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, koth_name) DO UPDATE SET wins = excluded.wins",
-        ).use { statement ->
-            statement.setString(1, key.entityKey)
-            statement.setString(2, key.arena)
-            statement.setInt(3, wins)
-            statement.executeUpdate()
-        }
-    }
-
-    private fun upsertFamily(connection: Connection, key: FamilyKey, wins: Int) {
-        connection.prepareStatement(
-            "INSERT INTO koth_family_stats(entity_key, family, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, family) DO UPDATE SET wins = excluded.wins",
-        ).use { statement ->
-            statement.setString(1, key.entityKey)
-            statement.setString(2, key.family)
-            statement.setInt(3, wins)
-            statement.executeUpdate()
-        }
-    }
-
-    private fun upsertTotal(connection: Connection, entityKey: String, wins: Int) {
-        connection.prepareStatement(
-            "INSERT INTO koth_totals(entity_key, wins) VALUES(?, ?) ON CONFLICT(entity_key) DO UPDATE SET wins = excluded.wins",
-        ).use { statement ->
-            statement.setString(1, entityKey)
-            statement.setInt(2, wins)
-            statement.executeUpdate()
-        }
-    }
-
     private fun upsertFamilyMaximum(connection: Connection, key: FamilyKey, wins: Int) {
         connection.prepareStatement(
             "INSERT INTO koth_family_stats(entity_key, family, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, family) DO UPDATE SET wins = MAX(koth_family_stats.wins, excluded.wins)",
@@ -340,7 +323,7 @@ class SqlStatsRepository(
 
     private fun upsertName(connection: Connection, entityKey: String, name: String) {
         connection.prepareStatement(
-            "INSERT INTO koth_entity_names(entity_key, display_name, updated_at) VALUES(?, ?, ?) ON CONFLICT(entity_key) DO UPDATE SET display_name = excluded.display_name, updated_at = excluded.updated_at",
+            "INSERT INTO koth_entity_names(entity_key, display_name, updated_at) VALUES(?, ?, ?) ON CONFLICT(entity_key) DO NOTHING",
         ).use { statement ->
             statement.setString(1, entityKey)
             statement.setString(2, name)

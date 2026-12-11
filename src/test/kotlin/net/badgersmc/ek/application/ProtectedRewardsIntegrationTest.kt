@@ -15,6 +15,9 @@ import java.time.*
 import java.util.UUID
 
 class ProtectedRewardsIntegrationTest {
+    @org.junit.jupiter.api.io.TempDir lateinit var payoutDirectory: java.io.File
+    private fun payoutJournal() = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(
+        org.sqlite.SQLiteDataSource().apply { url="jdbc:sqlite:${payoutDirectory.resolve("payouts.db")}" }).also { it.init() }
     private val world=mockk<World>()
     private val a=UUID.randomUUID(); private val b=UUID.randomUUID()
     private val p1=mockk<Player>(relaxed=true); private val p2=mockk<Player>(relaxed=true); private val enemy=mockk<Player>(relaxed=true)
@@ -48,12 +51,13 @@ class ProtectedRewardsIntegrationTest {
         every { store.reserve(any(),any(),any(),any(),any(),any(),any()) } returns true
     }
     @AfterEach fun cleanup()=unmockkAll()
-    private fun game(sink:MatchProgressionSink? = null,progression:ProgressionPolicy=ProgressionPolicy(),afterScore:(KothService)->Unit={}):KothService {
+    private fun game(sink:MatchProgressionSink? = null,progression:ProgressionPolicy=ProgressionPolicy(),protection:RewardProtectionConfig=RewardProtectionConfig(enabled=true),afterScore:(KothService)->Unit={}):KothService {
         val arena=KothArena("hill","score",CaptureZone("hill","world",Location(world,0.0,75.0,0.0),Location(world,10.0,85.0,10.0)),durationSeconds=120,captureSeconds=10,
             rewards=listOf("give {CONTRIBUTORS} diamond 1","give {ALL_ONLINE} gold_ingot 1"))
-        val s=KothService(cfgLoader={ EnthusiaKothConfig(rewardProtection=RewardProtectionConfig(enabled=true),display=DisplayConfig(false),rewards=mapOf("score" to RewardConfig(guildVaultMoney=10.0))) },
+        val s=KothService(cfgLoader={ EnthusiaKothConfig(rewardProtection=protection,display=DisplayConfig(false),rewards=mapOf("score" to RewardConfig(guildVaultMoney=10.0))) },
             stats=stats,economy=mockk(relaxed=true),guilds=guilds,displayService=mockk(relaxed=true),fireworkService=mockk(relaxed=true),discordWebhook=mockk(relaxed=true),zoneBorderService=mockk(relaxed=true),
             lang=lang,arenaResolver={arena},queueStore=InMemoryEventQueueStore(),clock=clock,logger={_,_->},protectionStore=store,
+            legacyRewards = payoutJournal(),
             progressionSink=sink,progressionPolicy={progression})
         assertTrue(s.startEvent(arena,teamMode=TeamMode.GUILD))
         hill=listOf(enemy); repeat(30) { s.tick() }
@@ -65,22 +69,42 @@ class ProtectedRewardsIntegrationTest {
         game()
         verify(exactly=1) { Bukkit.dispatchCommand(any(),any()) }
         verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
-        verify(exactly=1) { stats.incrementWin("guild:$a","hill") }
+        verify(exactly=1) { stats.recordWin(any(), "guild:$a", "hill", any()) }
         verify(exactly=0) { guilds.depositToVault(b,any(),any()) }
     }
     @Test fun `allied alt opponent produces no payout or win credit`() {
         every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
         game()
-        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.incrementWin(any(),any()) }
+        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.recordWin(any(), any(), any(), any()) }
         verify(exactly=1) { store.reject(any(),any(),any(),match { it.contains("INSUFFICIENT_OPPOSITION") }) }
         // Players are told the point was held but uncontested, not just that there was no winner.
         verify(exactly=1) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
         verify(exactly=0) { lang.msg("koth.no_winner",*anyVararg()) }
     }
+    @Test fun `unopposed capture wins and pays when opposition is not required`() {
+        every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
+        game(protection=RewardProtectionConfig(enabled=true,requireOpposition=false))
+        verify(exactly=0) { store.reject(any(),any(),any(),any()) }
+        verify(exactly=1) { store.reserve(any(),any(),any(),emptySet(),any(),match { !it.requireOpposition },any()) }
+        verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
+        verify(exactly=1) { stats.recordWin(any(), "guild:$a", "hill", any()) }
+        verify(exactly=0) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
+    }
+    @Test fun `opposition switch also frees progression from its opposition minimum`() {
+        val sink=mockk<MatchProgressionSink>(relaxed=true)
+        every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
+        game(sink,ProgressionPolicy(enabled=true,minimumScoringSeconds=1,minimumOppositionSeconds=30),RewardProtectionConfig(enabled=true,requireOpposition=false))
+        verify(exactly=1) { sink.complete(match { it.winner=="guild:$a" },match { it.minimumOppositionSeconds==0 }) }
+    }
+    @Test fun `progression keeps its opposition minimum while opposition is required`() {
+        val sink=mockk<MatchProgressionSink>(relaxed=true)
+        game(sink,ProgressionPolicy(enabled=true,minimumScoringSeconds=1,minimumOppositionSeconds=30))
+        verify(exactly=1) { sink.complete(any(),match { it.minimumOppositionSeconds==30 }) }
+    }
     @Test fun `failed durable reservation never issues rewards or statistics`() {
         every { store.reserve(any(),any(),any(),any(),any(),any(),any()) } throws java.sql.SQLException("disk")
         game()
-        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.incrementWin(any(),any()) }
+        verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()); stats.recordWin(any(), any(), any(), any()) }
     }
     @Test fun `verified sink receives only winner contributors and suppresses legacy payouts`() {
         val sink=mockk<MatchProgressionSink>(relaxed=true)
