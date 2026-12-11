@@ -38,9 +38,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class KothGuiHolder(
-    val arenaIds: List<String>,
-    val modeSlot: Int,
+class KothGuiHolder internal constructor(
+    internal val layout: ArenaMenuLayout,
+    val browseOnly: Boolean,
     var teamMode: TeamMode = TeamMode.SOLO,
 ) : InventoryHolder {
     lateinit var backingInventory: Inventory
@@ -319,7 +319,7 @@ class KothCommand(
             } else sender.sendMessage(lang.msg("command.error.not_a_player"))
             "info" -> arenaInfo(sender, args.getOrNull(1))
             "tp" -> arenaTeleport(sender, args.getOrNull(1))
-            "gui" -> gui(sender)
+            "gui" -> gui(sender, browseOnly = args.getOrNull(1).equals("view", true))
             "schedule" -> schedule(sender)
             "blitz" -> blitz(sender)
             "hologram", "holo" -> hologram(sender, args)
@@ -424,8 +424,11 @@ class KothCommand(
         if (sender.hasPermission("enthusiakoth.start.advanced") || sender.hasPermission("enthusiakoth.admin")) add("advanced")
     }
 
-    private fun canStartFromCommand(sender: CommandSender): Boolean = sender.hasPermission("enthusiakoth.start.basic") ||
-        sender.hasPermission("enthusiakoth.start.advanced") || sender.hasPermission("enthusiakoth.admin")
+    private fun isConsole(sender: CommandSender) = sender is org.bukkit.command.ConsoleCommandSender ||
+        sender is org.bukkit.command.RemoteConsoleCommandSender
+
+    private fun canStartFromCommand(sender: CommandSender): Boolean = isConsole(sender) ||
+        sender.hasPermission("enthusiakoth.admin") || (sender is Player && sender.hasStartTier())
 
     /** Each line can be clicked to put the command in the chat box, ready to finish. */
     private fun sendHelp(sender: CommandSender, detailed: Boolean = false) {
@@ -438,7 +441,7 @@ class KothCommand(
                 .append(Component.text(" - $description", MenuStyle.CREAM)))
         }
         row("/ekoth", "Open the KOTH menu")
-        row("/ekoth gui", "See the arenas and start one")
+        row("/ekoth gui", "Browse KOTH arenas")
         row("/ekoth schedule", "When the next events start")
         row("/ekoth blitz", "The next weekend blitz, round by round")
         row("/ekoth leaderboard [daily|weekly|season]", "Leaderboard")
@@ -471,27 +474,27 @@ class KothCommand(
         row("/ekoth reload [force]", "Reload the configuration")
     }
 
-    private fun gui(sender: CommandSender, mode: TeamMode = TeamMode.SOLO) {
+    private fun gui(sender: CommandSender, mode: TeamMode = TeamMode.SOLO, browseOnly: Boolean = false, page: Int = 0) {
         if (sender !is Player) {
             sender.sendMessage(lang.msg("command.error.not_a_player"))
             return
         }
-        val allArenaIds = arenas().keys.sorted()
-        val size = ((allArenaIds.size + 1 + 8) / 9).coerceIn(1, 6) * 9
-        val modeSlot = size - 1
-        val arenaIds = allArenaIds.take(modeSlot)
-        val holder = KothGuiHolder(arenaIds, modeSlot, mode)
-        val inventory = Bukkit.createInventory(holder, size, lang.msg("command.gui.title"))
+        val canStart = !browseOnly && canStartFromMenu(sender)
+        val layout = ArenaMenuLayout.create(arenas().keys.sorted(), page, canStart)
+        val holder = KothGuiHolder(layout, browseOnly, mode)
+        val inventory = Bukkit.createInventory(holder, layout.size, lang.msg("command.gui.title"))
         holder.backingInventory = inventory
-        val canStart = canStartFromMenu(sender)
-        arenaIds.forEachIndexed { slot, id -> inventory.setItem(slot, arenaItem(id, canStart)) }
-        inventory.setItem(modeSlot, teamModeItem(holder.teamMode))
+        layout.arenasBySlot.forEach { (slot, id) -> inventory.setItem(slot, arenaItem(id, canStart)) }
+        if (layout.arenasBySlot.isEmpty()) inventory.setItem(4, MenuStyle.item(Material.MAP, lang.msg("command.gui.empty")))
+        layout.modeSlot?.let { inventory.setItem(it, teamModeItem(holder.teamMode)) }
+        layout.previousSlot?.let { inventory.setItem(it, MenuStyle.item(Material.ARROW, lang.msg("command.gui.previous"))) }
+        layout.nextSlot?.let { inventory.setItem(it, MenuStyle.item(Material.ARROW, lang.msg("command.gui.next"))) }
         MenuStyle.fill(inventory)
         sender.openInventory(inventory)
     }
 
     private fun canStartFromMenu(player: Player): Boolean = cfgLoader().manualStart.enabled &&
-        (player.hasPermission("enthusiakoth.start.basic") || player.hasPermission("enthusiakoth.start.advanced"))
+        player.hasStartTier()
 
     /** Running arenas glow and show who holds them; idle ones say whether a click starts them. */
     private fun arenaItem(id: String, canStart: Boolean): ItemStack {
@@ -703,6 +706,10 @@ class KothCommand(
     private data class ParsedStartOptions(val tier: StartTier?, val teamMode: TeamMode)
 
     private fun start(sender: CommandSender, arenaId: String, optionArgs: List<String>) {
+        if (!canStartFromCommand(sender)) {
+            sender.sendMessage(lang.msg("command.error.no_permission_start"))
+            return
+        }
         val arena = arenas()[arenaId]
         if (arena == null) {
             sender.sendMessage(lang.msg("command.error.koth_not_found", "koths" to arenas().keys.joinToString(", ")))
@@ -710,7 +717,7 @@ class KothCommand(
         }
         val options = parseStartOptions(sender, optionArgs) ?: return
         val source = when {
-            sender !is Player -> StartSource.CONSOLE
+            isConsole(sender) -> StartSource.CONSOLE
             sender.hasPermission("enthusiakoth.admin") -> StartSource.ADMIN_COMMAND
             else -> StartSource.PLAYER_COMMAND
         }
@@ -759,7 +766,7 @@ class KothCommand(
 
     private fun startActor(sender: CommandSender) = StartActor(
         playerId = (sender as? Player)?.uniqueId,
-        isConsole = sender !is Player,
+        isConsole = isConsole(sender),
         isAdmin = sender.hasPermission("enthusiakoth.admin"),
         canStartBasic = sender.hasPermission("enthusiakoth.start.basic"),
         canStartAdvanced = sender.hasPermission("enthusiakoth.start.advanced"),
@@ -1046,23 +1053,52 @@ class KothCommand(
     }
 
     fun handleGuiClick(player: Player, slot: Int, holder: KothGuiHolder) {
-        if (slot == holder.modeSlot) {
-            holder.teamMode = if (holder.teamMode == TeamMode.SOLO) TeamMode.GUILD else TeamMode.SOLO
-            holder.backingInventory.setItem(holder.modeSlot, teamModeItem(holder.teamMode))
+        val layout = holder.layout
+        val destination = when (slot) {
+            layout.previousSlot -> layout.page - 1
+            layout.nextSlot -> layout.page + 1
+            else -> null
+        }
+        if (destination != null) {
+            plugin.server.scheduler.runTask(plugin, Runnable {
+                if (player.isOnline && player.openInventory.topInventory.holder === holder)
+                    gui(player, holder.teamMode, holder.browseOnly, destination)
+            })
             return
         }
-        val arenaId = holder.arenaIds.getOrNull(slot) ?: return
-        if (arenas()[arenaId] == null || kothService.eventForArena(arenaId) != null || !canStartFromMenu(player)) return
+        if (layout.modeSlot == null) return // A read-only inventory has no start actions, even after a later grant.
+        if (!canStartFromMenu(player)) {
+            plugin.server.scheduler.runTask(plugin, Runnable {
+                if (player.isOnline && player.openInventory.topInventory.holder === holder)
+                    gui(player, holder.teamMode, holder.browseOnly, layout.page)
+            })
+            return
+        }
+        if (slot == layout.modeSlot) {
+            holder.teamMode = if (holder.teamMode == TeamMode.SOLO) TeamMode.GUILD else TeamMode.SOLO
+            holder.backingInventory.setItem(slot, teamModeItem(holder.teamMode))
+            return
+        }
+        val arenaId = layout.arenasBySlot[slot] ?: return
+        if (arenas()[arenaId] == null || kothService.eventForArena(arenaId) != null) return
         // Inventory replacement happens next tick, outside the click transaction.
-        plugin.server.scheduler.runTask(plugin, Runnable { if (player.isOnline) confirmStart(player, arenaId, holder.teamMode) })
+        plugin.server.scheduler.runTask(plugin, Runnable {
+            if (player.isOnline && player.openInventory.topInventory.holder === holder && canStartFromMenu(player))
+                confirmStart(player, arenaId, holder.teamMode)
+        })
     }
 
     fun handleConfirmClick(player: Player, slot: Int, holder: KothStartConfirmHolder) {
         when (slot) {
             KothStartConfirmHolder.START_SLOT -> if (!holder.started) { holder.started = true; plugin.server.scheduler.runTask(plugin, Runnable {
+                if (!player.isOnline || player.openInventory.topInventory.holder !== holder) return@Runnable
                 val arena = arenas()[holder.arenaId]
                 player.closeInventory()
-                if (arena == null || !player.isOnline) return@Runnable
+                if (arena == null) return@Runnable
+                if (!canStartFromMenu(player)) {
+                    player.sendMessage(lang.msg("command.error.no_permission_start"))
+                    return@Runnable
+                }
                 val result = startService.start(StartRequest(actor = startActor(player), arena = arena, source = StartSource.GUI,
                     tier = StartTier.BASIC, teamMode = holder.teamMode))
                 sendStartResult(player, holder.arenaId, result, true)

@@ -94,6 +94,9 @@ command:
 
   gui:
     title: "<shadow:#000000:1><color:#ffcf1f><bold>KOTH arenas"
+    empty: "<color:#fff6e0>No arenas available"
+    previous: "<color:#ffcf1f>Previous page"
+    next: "<color:#ffcf1f>Next page"
     item_name_active: "<color:#ffcf1f><id> <color:#fff6e0>- <color:#ffcf1f>Running"
     item_name_inactive: "<color:#fff6e0><id>"
     lore_holding: "<color:#fff6e0>Holding: <color:#fff6e0><capper>"
