@@ -85,6 +85,7 @@ class ProgressionController(
     fun readiness():List<String> = buildList {
         val p=settings.policy()
         add("Progression: ${if(p.enabled) "enabled" else "disabled pending TEST"}; protection=${cfg().rewardProtection.enabled}")
+        if (p.cosmeticTrack) add("Tag-only companion: legacy prize journal retained; no progression money, items or XP.")
         add("Guild alliance API: ${if(runCatching { guilds.protectionRoster() != null }.getOrDefault(false)) "available" else "unavailable - no verified credit"}")
         add("LoreItems queue=${claims.loreAvailable()}; durable Tags=${claims.tagsAvailable()}")
         addAll(claims.definitionIssues(p))
@@ -109,6 +110,18 @@ class ProgressionController(
         add("Inactive until TEST: ${!p.enabled}. Basic legacy contributor threshold remains ${cfg().fairness.contributorMinimumPercent}%.")
         if(sender is Player) add("Observed roster history: ${store.rosterAge(sender.uniqueId,java.time.Instant.now())?.let { "$it seconds since last change" } ?: "unknown"}")
     }
+    // Match the physical center used for progression. Repeating a mode or alias is not a new hill.
+    private fun activeObjectives(policy: ProgressionPolicy): Int {
+        val config = cfg()
+        return arenas().values.asSequence().filter { arena ->
+            config.arenas[arena.id]?.enabled != false && Bukkit.getWorld(arena.zone.worldName) != null &&
+                (!policy.integrity.requireReadiness || arena.id in policy.integrity.acceptedArenas)
+        }.map { it.zone }.map { zone ->
+            val center = listOf(zone.minX + zone.maxX, zone.minY + zone.maxY, zone.minZ + zone.maxZ)
+            zone.worldName to center.map { java.math.BigDecimal.valueOf(it / 2).setScale(3, java.math.RoundingMode.HALF_UP) }
+        }.distinct().count()
+    }
+
     private fun open(player:Player,page:String,index:Int=0) {
         val entries=mutableListOf<MenuEntry>()
         val actions=mutableMapOf<Int,()->Unit>()
@@ -157,8 +170,10 @@ class ProgressionController(
             "claims" -> store.playerClaims(player.uniqueId).forEach { c ->
                 val pending=c.status=="PENDING"
                 val (statusText,statusColor)=claimStatus(c.status)
+                val bundle = if (c.kind == "TAG") CosmeticTrack.describes(c.value) else null
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
-                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",MenuStyle.label(c.value)),
+                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
+                    bundle?.let { text(it.effects) },
                     Component.text("Status: ",MenuStyle.MUTED).append(Component.text(statusText,statusColor)),
                     c.detail.takeIf { it.isNotBlank() }?.let(::text),
                     hint(when { c.kind=="CHOICE" && pending -> "Click to choose a package"; pending -> "Click to claim"; else -> "Click to check delivery" })),
@@ -169,14 +184,21 @@ class ProgressionController(
             }
             else -> {
                 val progress=store.progress(player.uniqueId)
-                settings.policy().releaseChallenges.forEach { rule ->
+                val policy = settings.policy()
+                val activeArenas = if (policy.cosmeticTrack) activeObjectives(policy) else 0
+                val bundlesReady = !policy.cosmeticTrack || claims.definitionIssues(policy).isEmpty()
+                policy.releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
+                    val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
-                        Component.text(MenuStyle.label(rule.id),MenuStyle.GOLD),listOf(
+                        Component.text(bundle?.title ?: MenuStyle.label(rule.id),MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
-                            if(!rule.exclusive) text("Every player can earn this.")
+                            bundle?.let { text("Tag + " + it.effects) },
+                            if (bundle != null && !bundlesReady) text("Collection offline. Earned claims are kept.")
+                            else if(bundle != null) text(CosmeticTrack.availability(rule, activeArenas, cfg().rewardProtection.enabled, percent == 100))
+                            else if(!rule.exclusive) text("Every player can earn this.")
                             else Component.text(when(store.exclusiveOwner(rule.id)) {
                                 null -> "Only one player can ever earn this."
                                 player.uniqueId -> "You earned this. No one else can."

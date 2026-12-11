@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import io.github.badgersmc.advancements.pilot.ProjectionService
+import net.badgersmc.ek.application.CosmeticTrack
 import net.badgersmc.ek.infrastructure.persistence.SqlProgressionStore
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -13,13 +14,16 @@ class KothAdvancementProjection(private val plugin:JavaPlugin,private val settin
     private var signature:List<String> = emptyList()
     fun tick() {
         val current=runCatching { Bukkit.getServicesManager().load(ProjectionService::class.java) }.getOrNull() ?: run { provider=null; return }
-        val rules=settings.policy().releaseChallenges
-        val keys=rules.map { "${it.id}:${it.wins}:${it.opponents}:${it.arenas}:${it.days}:${it.seconds}:${it.exclusive}" }
+        val policy=settings.policy()
+        val rules=policy.releaseChallenges
+        val keys=rules.map { "${policy.cosmeticTrack}:${it.id}:${it.wins}:${it.opponents}:${it.arenas}:${it.days}:${it.seconds}:${it.exclusive}" }
         if(current !== provider || keys != signature) {
-            val nodes=rules.mapIndexed { index,rule -> ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,
-                rule.id.replace('_',' '),listOf("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
+            val nodes=rules.mapIndexed { index,rule ->
+                val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
+                ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,
+                bundle?.title ?: rule.id.replace('_',' '),listOf("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
                     "${rule.arenas} arenas; ${rule.days} UTC days; ${rule.seconds} scoring seconds",
-                    if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH"),
+                    bundle?.effects ?: if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH"),
                 if(rule.id.endsWith("crown")) Material.NETHERITE_HELMET else Material.NETHERITE_SWORD,
                 if(rule.exclusive) "CHALLENGE" else "GOAL",index.toFloat(),0f) }
             if(nodes.isEmpty()) { current.removeTree(plugin,"ekoth"); provider=current; signature=keys; return }

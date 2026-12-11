@@ -132,7 +132,7 @@ class KothService(
     private fun initializeProtection(event: KothEvent) {
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
         progressionMatches.putIfAbsent(event.id, progressionPolicy()
-            .let { if (cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
+            .let { if (it.cosmeticTrack || cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
             .also { it.validate() })
         if (!event.isPrivateTest && progressionMatches[event.id]?.enabled == true)
             matchArenaIdentities.putIfAbsent(event.id, arenaIdentity(event.arena))
@@ -666,7 +666,8 @@ class KothService(
         if (candidate != null && !enoughSides) withheldReasons[event.id] = "INSUFFICIENT_SIDES"
         val frozenProgression = progressionMatches[event.id]
         // Precede protection's irreversible winner reservation with a durable reconciliation handle.
-        val legacyCandidate = candidate?.takeIf { enoughSides && !event.isPrivateTest && frozenProgression?.enabled != true }
+        val keepLegacy = frozenProgression?.enabled != true || frozenProgression.cosmeticTrack
+        val legacyCandidate = candidate?.takeIf { enoughSides && !event.isPrivateTest && keepLegacy }
         val ownsLegacyPayout = legacyCandidate != null && try {
             checkNotNull(legacyRewards) { "Legacy reward journal not installed" }
                 .begin(event.id, event.arena.id, legacyCandidate.storageKey(), clock.instant())

@@ -11,7 +11,8 @@ internal object MatchSnapshotCodec {
     fun encode(m: VerifiedMatch, p: ProgressionPolicy): String {
         val bytes = ByteArrayOutputStream()
         DataOutputStream(bytes).use { o ->
-            o.writeInt(1)
+            // Keep the byte-for-byte v1 format for ordinary policies. v2 denotes the tag-only track.
+            o.writeInt(if (p.cosmeticTrack) 2 else 1)
             listOf(m.eventId.toString(),m.arena,m.family,m.source,m.at.toString(),m.winner.orEmpty(),m.detail,m.arenaIdentity).forEach(o::writeUTF)
             fun strings(v: Collection<String>) { o.writeInt(v.size); v.sorted().forEach(o::writeUTF) }
             strings(m.opponents); strings(m.winnerSide)
@@ -37,7 +38,8 @@ internal object MatchSnapshotCodec {
     fun decode(value: String): Pair<VerifiedMatch,ProgressionPolicy> {
         require(value.length <= 2_000_000)
         return DataInputStream(ByteArrayInputStream(Base64.getDecoder().decode(value))).use { d ->
-            require(d.readInt()==1) { "Unsupported frozen match version" }
+            val version = d.readInt()
+            require(version == 1 || version == 2) { "Unsupported frozen match version" }
             val h=List(8) { d.readUTF() }
             fun count(max: Int): Int = d.readInt().also { require(it in 0..max) }
             fun strings(): Set<String> = List(count(2048)) { d.readUTF() }.toSet()
@@ -52,7 +54,7 @@ internal object MatchSnapshotCodec {
             val integrity=IntegrityPolicy(d.readBoolean(),d.readInt(),d.readInt(),d.readInt(),d.readBoolean(),d.readInt(),d.readInt(),
                 d.readLong(),d.readInt(),d.readLong(),d.readInt(),d.readBoolean(),strings())
             require(d.available()==0)
-            val p=ProgressionPolicy(enabled,cents,units,percent,scoring,minimumOpposition,packages,challenges,xp,roster,integrity).also { it.validate() }
+            val p=ProgressionPolicy(enabled,cents,units,percent,scoring,minimumOpposition,packages,challenges,xp,roster,integrity,cosmeticTrack = version == 2).also { it.validate() }
             VerifiedMatch(UUID.fromString(h[0]),h[1],h[2],h[3],Instant.parse(h[4]),h[5].ifBlank { null },opponents,contributions,opposition,changed,h[6],evidence,side,h[7]) to p
         }
     }
