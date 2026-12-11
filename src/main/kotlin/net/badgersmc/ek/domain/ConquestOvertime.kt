@@ -15,6 +15,8 @@ internal class ConquestOvertime private constructor(
         const val WINDOW_SECONDS = 90L
         const val HOLD_SECONDS = 10
         private val MAX_SAMPLE_GAP = Duration.ofMillis(1500)
+        // Absorb a tick of scheduler jitter on the progress display, never on the winning sample.
+        private const val TICK_MILLIS = 50L
 
         fun open(event: KothEvent, now: Instant): ConquestOvertime? {
             if (!event.overtimeEnabled || event.overtime != null || event.isPrivateTest ||
@@ -35,6 +37,7 @@ internal class ConquestOvertime private constructor(
 
     private var since: Instant? = null
     private var lastSample: Instant? = null
+    private var recheckRequested = false
     var holder: TeamId? = null
         private set
     @Volatile var heldSeconds: Int = 0
@@ -52,12 +55,27 @@ internal class ConquestOvertime private constructor(
             holder = side
             since = now
             heldSeconds = 0
+            recheckRequested = false
             return false
         }
-        if (now == previous || Duration.between(checkNotNull(since), now).seconds <= heldSeconds) return false
+        val elapsed = Duration.between(checkNotNull(since), now)
+        if (now == previous || elapsed.plusMillis(TICK_MILLIS).seconds <= heldSeconds) return false
+        if (heldSeconds == HOLD_SECONDS - 1 && elapsed.seconds < HOLD_SECONDS) return false
         heldSeconds++
         return true
     }
+
+    /** A slightly early tenth observation must not cost the player another full server second. */
+    fun requestFinalRecheck(now: Instant): Instant? {
+        if (recheckRequested || holder == null || heldSeconds != HOLD_SECONDS - 1) return null
+        val due = checkNotNull(since).plusSeconds(HOLD_SECONDS.toLong())
+        if (due > deadline || now >= due || now < due.minusMillis(TICK_MILLIS)) return null
+        recheckRequested = true
+        return due
+    }
+
+    fun awaitingRecheck(due: Instant): Boolean =
+        recheckRequested && heldSeconds == HOLD_SECONDS - 1 && since?.plusSeconds(HOLD_SECONDS.toLong()) == due
 
     fun remaining(now: Instant): Long =
         (Duration.between(now, deadline).toMillis().coerceAtLeast(0) + 999) / 1000

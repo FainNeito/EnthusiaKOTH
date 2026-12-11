@@ -18,7 +18,10 @@ audition the four vanilla notes with `/ekoth sound overtime`.
   together. The same event continues to block conflicting starts. No new start or payout is
   emitted at the phase boundary. Neither regulation points nor speed bonuses shorten the hold.
 * The first eligible side alone on the point for ten consecutive observed seconds wins.
-  The first observation starts at zero. Empty ground, rivals (including nonleaders), a change
+  The first observation starts at zero. Progress tolerates one tick of scheduler jitter, but
+  victory requires ten full elapsed seconds. If the tenth sample is just early, the server
+  checks the hill again on the next tick before awarding anything. Empty ground, rivals
+  (including nonleaders), a change
   of control or a gap over 1.5 seconds breaks the hold. Existing direct-ally assistance applies
   only where enabled. Helpers do not gain a contributor grant merely by keeping control.
 * The hard deadline is the original regulation end plus 90 seconds. A complete hold observed

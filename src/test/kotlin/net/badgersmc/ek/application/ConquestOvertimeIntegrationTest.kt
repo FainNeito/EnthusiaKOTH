@@ -305,6 +305,32 @@ class ConquestOvertimeIntegrationTest {
         noPayout()
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = [false, true])
+    fun `early tenth sample waits for ten full seconds and rechecks the hill before paying`(contest: Boolean) {
+        start()
+        sample(0, alice)
+        for (i in 1L..10L) {
+            now = event.endsAt.plusMillis(i * 1000 - 2)
+            service.tick()
+        }
+        assertEquals(9, event.overtime?.heldSeconds)
+        noPayout()
+        val recheck = sounds.single { it.first == 1L }.second
+        now = event.endsAt.plusMillis(10048)
+        if (contest) point = setOf(alice, bob)
+        recheck()
+        recheck() // a stale callback cannot finish or pay the same event again
+        if (contest) {
+            assertEquals(0, event.overtime?.heldSeconds)
+            assertSame(event, service.activeEvent)
+            noPayout()
+        } else {
+            assertNull(service.activeEvent)
+            verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()) }
+        }
+    }
+
     @Test fun `fixed Blitz slot never inherits overtime`() {
         start(blitz = true)
         sample(0, alice)

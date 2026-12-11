@@ -526,6 +526,7 @@ class KothService(
             finishEvent(event, overtime.winner)
             return
         }
+        overtime?.requestFinalRecheck(now)?.let { due -> recheckHold(event, overtime, due) }
         if (!arena.family.equals("score", true) && !arena.family.equals("moving", true) && !arena.family.equals("conquest", true) &&
             controller != null && (event.scores[controller] ?: 0.0) >= arena.captureSeconds) {
             finishEvent(event, controller)
@@ -562,6 +563,18 @@ class KothService(
             if (last == null || now.epochSecond - last >= cfg.discord.liveUpdateSeconds) {
                 discordLastUpdates[event.id] = now.epochSecond
                 discordWebhook.sendLiveUpdate(event.id, event.arena.name, event.currentController, contested, timeLeft)
+            }
+        }
+    }
+
+    /** Use the same server-thread scheduler as the delayed cues. Re-read players, not a cached winner.
+     * Two ticks suffice for ordinary jitter. If the clock stalls, the normal one-second loop takes over. */
+    private fun recheckHold(event: KothEvent, overtime: ConquestOvertime, due: Instant, retry: Boolean = true) {
+        scheduleSound(1L) {
+            if (events[event.id] === event && event.state == EventState.ACTIVE &&
+                event.overtime === overtime && overtime.awaitingRecheck(due)) {
+                if (clock.instant() >= due) tickActive(event, cfgLoader())
+                else if (retry) recheckHold(event, overtime, due, retry = false)
             }
         }
     }

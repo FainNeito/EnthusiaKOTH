@@ -73,8 +73,9 @@ class ConquestOvertimeTest {
         assertTrue(overtime.openRace && overtime.eligible(c))
         val occupants = listOf(c)
         repeat(50) { assertFalse(overtime.sample(zero, occupants)) }
-        assertFalse(overtime.sample(zero.plusMillis(999), occupants))
-        assertTrue(overtime.sample(zero.plusSeconds(1), occupants))
+        assertFalse(overtime.sample(zero.plusMillis(949), occupants))
+        assertTrue(overtime.sample(zero.plusMillis(999), occupants))
+        assertFalse(overtime.sample(zero.plusSeconds(1), occupants))
         assertFalse(overtime.sample(zero, occupants))
         assertEquals(0, overtime.heldSeconds)
         for (second in 1L..9L) overtime.sample(zero.plusSeconds(second), occupants)
@@ -83,6 +84,27 @@ class ConquestOvertimeTest {
         assertNull(overtime.winner)
         assertFalse(overtime.sample(zero.plusSeconds(120), occupants))
         assertNull(overtime.winner)
+    }
+
+    @Test fun `one server tick of jitter does not stall the first second or compound over a hold`() {
+        val overtime = checkNotNull(ConquestOvertime.open(event(), zero))
+        val offsets = listOf(0L, 999, 2002, 2997, 4000, 4999, 5999, 7005, 7998, 8999, 9998)
+        offsets.forEachIndexed { index, ms ->
+            val now = zero.plusMillis(ms)
+            assertEquals(index in 1..9, overtime.sample(now, listOf(a)))
+            assertFalse(overtime.sample(now, listOf(a)))
+            assertEquals(index.coerceAtMost(9), overtime.heldSeconds)
+            assertNull(overtime.winner)
+        }
+        assertEquals(zero.plusSeconds(10), overtime.requestFinalRecheck(zero.plusMillis(9998)))
+        assertNull(overtime.requestFinalRecheck(zero.plusMillis(9999)))
+        assertTrue(overtime.sample(zero.plusMillis(10048), listOf(a)))
+        assertEquals(a, overtime.winner)
+        val early = checkNotNull(ConquestOvertime.open(event(), zero))
+        // Ten accelerated observations must not buy ten separate tolerances.
+        for (step in 0L..10L) early.sample(zero.plusMillis(950 * step), listOf(a))
+        assertNull(early.winner)
+        assertEquals(9, early.heldSeconds)
     }
 
     @Test fun `last observed second at deadline counts but not one millisecond later`() {
