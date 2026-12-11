@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 class LanguageAndPermissionContractTest {
+    @Test fun `normal player bundle grants participation and not manual starts or flare use`() {
+        val descriptor = YamlConfiguration.loadConfiguration(File("src/main/resources/paper-plugin.yml"))
+        val perms = "permissions.enthusiakoth"
+        assertTrue(descriptor.getBoolean("$perms.player.default"))
+        assertTrue(descriptor.getBoolean("$perms.player.children.enthusiakoth.command"))
+        for (node in listOf("start.basic","start.advanced","flare.use","admin","test.start","privatetest")) {
+            assertTrue(!descriptor.getBoolean("$perms.player.children.enthusiakoth.$node"), node)
+            assertTrue(descriptor.getString("$perms.$node.default").equals("op", true), node)
+        }
+    }
     @Test fun `all guided setup readiness errors have configurable language entries`() {
         val language = YamlConfiguration.loadConfiguration(File("src/main/resources/lang/en_US.yml"))
         val missing = net.badgersmc.ek.application.SetupIssue.entries.filterNot { language.contains("setup.error.${it.name.lowercase()}") }
