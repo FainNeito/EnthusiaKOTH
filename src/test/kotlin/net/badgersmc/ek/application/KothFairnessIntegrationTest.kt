@@ -66,6 +66,7 @@ class KothFairnessIntegrationTest {
             arenaResolver = { null }, queueStore = InMemoryEventQueueStore(), clock = Clock.fixed(now, ZoneOffset.UTC),
             logger = { _, _ -> }, notificationsEnabled = { !mute || it !== idle },
             legacyRewards = payoutJournal(),
+            objectiveMarkerService = mockk(relaxed = true),
             captureAudience = { _, player -> !localAudience || player in localPlayers },
             scheduleSound = { delay, action -> delayedSounds.add(delay to action); Unit },
         )
