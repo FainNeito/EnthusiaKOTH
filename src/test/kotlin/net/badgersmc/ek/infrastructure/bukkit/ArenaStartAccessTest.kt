@@ -26,7 +26,7 @@ class ArenaStartAccessTest {
     private val cmd = KothCommand(plugin, { cfg }, mockk(relaxed=true), mockk(), mockk(), mockk(), mockk(), starts,
         mockk(relaxed=true), { mapOf("capture" to arena) }, {}, {}, { _,_,_ -> "" }, { _,_ -> "" }, { _,_ -> "" }, { emptyList() })
 
-    @Test fun `the koth home entry renders seven player icons and adds one staff-only start action`() {
+    @Test fun `the koth home restores the original seven slots and gates the arena route`() {
         mockkStatic(Bukkit::class)
         mockkObject(MenuStyle)
         try {
@@ -48,21 +48,22 @@ class ArenaStartAccessTest {
             every { p.hasPermission("enthusiakoth.command") } returns true
             every { cfg.manualStart.enabled } returns true
             val command = mockk<Command>()
-            for ((tier, enabled) in listOf(false to true, true to true, true to false)) {
+            for ((tier, enabled, retainTier) in listOf(Triple(false,true,false), Triple(true,true,true), Triple(true,false,true),
+                Triple(true,true,false), Triple(false,true,true))) {
+                clearMocks(p, answers=false, recordedCalls=true)
                 every { p.hasPermission("enthusiakoth.start.basic") } returns tier
                 every { cfg.manualStart.enabled } returns enabled
                 icons.clear()
                 routed.onCommand(p,command,"koth",emptyArray())
                 val menu = held.captured as ProgressionMenu
-                val content = icons.filterValues { it != Material.BARRIER }
-                assertEquals(centeredMenuSlots(if (tier && enabled) 8 else 7,7,1),content.keys.sorted())
-                assertEquals(tier && enabled, Material.LIME_BANNER in content.values)
-                menu.actions.getValue(content.entries.single { it.value==Material.BEACON }.key).invoke()
-                verify { p.performCommand("ekoth gui view") }
-                if (tier && enabled) {
-                    menu.actions.getValue(content.entries.single { it.value==Material.LIME_BANNER }.key).invoke()
-                    verify { p.performCommand("ekoth gui") }
-                }
+                assertEquals(mapOf(10 to Material.DIAMOND_SWORD, 11 to Material.CHEST, 12 to Material.BOOK,
+                    13 to Material.OAK_SIGN, 14 to Material.BEACON, 15 to Material.CLOCK,
+                    16 to Material.GOLD_INGOT, 22 to Material.BARRIER), icons)
+                every { p.hasPermission("enthusiakoth.start.basic") } returns retainTier
+                menu.actions.getValue(14).invoke()
+                val expected = if (tier && enabled && retainTier) "ekoth gui" else "ekoth gui view"
+                verify(exactly=1) { p.performCommand(expected) }
+                verify(exactly=1) { p.performCommand(any()) }
             }
         } finally { unmockkObject(MenuStyle); unmockkStatic(Bukkit::class) }
     }

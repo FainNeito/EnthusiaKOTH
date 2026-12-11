@@ -124,12 +124,11 @@ class ProgressionController(
                     text("Allies don't count as opponents."),text("Private tests never count."),hint("Click for the full rules")))) {
                     player.closeInventory(); eligibility(player).forEach { player.sendMessage(it) }
                 }
-                add(entry(Material.BEACON,"Arenas",listOf(text("Browse arenas and see what's running."),hint("Click to open")))) { player.performCommand("ekoth gui view") }
-                if (cfg().manualStart.enabled && player.hasStartTier()) {
-                    add(entry(Material.LIME_BANNER,"Start a KOTH",listOf(text("Choose an arena and team mode."),hint("Click to open")))) {
-                        if (cfg().manualStart.enabled && player.hasStartTier()) player.performCommand("ekoth gui")
-                        else open(player,"home")
-                    }
+                val canStart = cfg().manualStart.enabled && player.hasStartTier()
+                val arenaDescription = if (canStart) "See what's running or start an arena." else "Browse arenas and see what's running."
+                add(entry(Material.BEACON,"Arenas",listOf(text(arenaDescription),hint("Click to open")))) {
+                    val stillAllowed = canStart && cfg().manualStart.enabled && player.hasStartTier()
+                    player.performCommand(if (stillAllowed) "ekoth gui" else "ekoth gui view")
                 }
                 add(entry(Material.CLOCK,"Schedule",listOf(text("When the next events start."),hint("Click to show in chat")))) {
                     player.closeInventory(); player.performCommand("ekoth schedule")
@@ -195,7 +194,7 @@ class ProgressionController(
         val title=when(page) { "home" -> "KOTH"; "claims" -> "Your KOTH rewards"; "results" -> "Your match results"; "history" -> "Match history"; else -> "KOTH challenges" }
         menu(player,title,page=="history",entries,actions,index,
             { open(player,page,it) }, { if(page=="home") player.closeInventory() else open(player,"home") },
-            if(page=="home") "Close" else "Back", balanceRows=page=="home")
+            if(page=="home") "Close" else "Back")
     }
     private fun choose(player:Player,c:ProgressionClaim) {
         val options=store.options(c.id,player.uniqueId)
@@ -220,15 +219,14 @@ class ProgressionController(
         player.openInventory(holder.backing)
     }
     /** Entries sit inside a one-slot border, seven to a row, with a footer row for page controls. */
-    private fun menu(player:Player,title:String,staff:Boolean,entries:List<MenuEntry>,allActions:Map<Int,()->Unit>,index:Int,next:(Int)->Unit,back:()->Unit,backName:String,balanceRows:Boolean=false) {
+    private fun menu(player:Player,title:String,staff:Boolean,entries:List<MenuEntry>,allActions:Map<Int,()->Unit>,index:Int,next:(Int)->Unit,back:()->Unit,backName:String) {
         val pages=((entries.size+PAGE_SIZE-1)/PAGE_SIZE).coerceAtLeast(1)
         val page=index.coerceIn(0,pages-1)
         val shown=entries.drop(page*PAGE_SIZE).take(PAGE_SIZE)
         val rows=(2+(shown.size+6)/7).coerceIn(3,6)
         val footer=(rows-1)*9
         val actions=mutableMapOf<Int,()->Unit>()
-        val slots=if (balanceRows) centeredMenuSlots(shown.size, rowWidth=7, firstRow=1)
-            else shown.indices.map { 9*(1+it/7)+1+it%7 }
+        val slots=shown.indices.map { 9*(1+it/7)+1+it%7 }
         shown.indices.forEach { i -> allActions[page*PAGE_SIZE+i]?.let { actions[slots[i]]=it } }
         if(page>0) actions[footer]={ next(page-1) }
         if(page+1<pages) actions[footer+8]={ next(page+1) }
