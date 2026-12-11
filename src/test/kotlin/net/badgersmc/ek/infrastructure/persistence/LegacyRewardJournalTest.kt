@@ -31,9 +31,9 @@ class LegacyRewardJournalTest {
         )
         dispatchLegacyRewards(event,j,ops) { _,_ -> }
         val after = open()
-        assertEquals(listOf("REVIEW","FAILED"), after.outstanding(0).map { it.state })
+        assertEquals(listOf("REVIEW","FAILED","VERIFY_COMMAND"), after.outstanding(0).map { it.state })
         val first = after.outstanding(0).first()
-        assertEquals("ACKNOWLEDGED",after.row(first.id+2)!!.state)
+        assertEquals("VERIFY_COMMAND",after.row(first.id+2)!!.state)
         assertFalse(begin(after))
         dispatchLegacyRewards(event,after,ops) { _,_ -> }
         assertEquals(3,calls)
@@ -45,6 +45,26 @@ class LegacyRewardJournalTest {
         assertTrue(receipt.note.contains("Operator"))
         assertTrue(receipt.note.contains("external receipt ref 123"))
         assertEquals(3,calls)
+    }
+
+    @Test fun `command accepted without proof remains open until staff verify, typed responses stay distinct`() {
+        val j=open(); assertTrue(begin(j))
+        var dispatches=0
+        val ops=listOf(
+            LegacyReward("GUILD_BANK","guild","10") { true },
+            LegacyReward("CONSOLE","player","give player diamond") { dispatches++; true },
+            LegacyReward("VAULT","player","20") { true },
+        )
+        dispatchLegacyRewards(event,j,ops) { _,_ -> }
+        val after=open()
+        val pending=after.outstanding(0).single()
+        assertEquals("VERIFY_COMMAND",pending.state)
+        assertEquals("ACKNOWLEDGED",after.row(pending.id-1)!!.state)
+        assertEquals("ACKNOWLEDGED",after.row(pending.id+1)!!.state)
+        assertTrue(after.resolve(pending.id,true,"Operator","target plugin receipt 77"))
+        assertTrue(after.outstanding(0).isEmpty())
+        dispatchLegacyRewards(event,after,ops) { _,_ -> }
+        assertEquals(1,dispatches)
     }
 
     @Test fun `ack write failure leaves uncertain dispatch and unattempted work distinguishable`() {

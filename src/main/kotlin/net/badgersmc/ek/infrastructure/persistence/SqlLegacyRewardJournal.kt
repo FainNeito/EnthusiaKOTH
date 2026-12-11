@@ -16,7 +16,7 @@ class SqlLegacyRewardJournal(private val ds: DataSource) : LegacyRewardJournal {
             slot INTEGER NOT NULL, state TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
             payload TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', UNIQUE(event,slot))""")
         s.execute("""CREATE INDEX IF NOT EXISTS koth_legacy_outstanding ON koth_legacy_payouts(id)
-            WHERE state IN ('PLANNING','PENDING','REVIEW','FAILED')""")
+            WHERE state IN ('PLANNING','PENDING','REVIEW','FAILED','VERIFY_COMMAND')""")
     } }
 
     override fun begin(event: UUID, arena: String, candidate: String, now: Instant): Boolean = ds.connection.use { c ->
@@ -49,13 +49,18 @@ class SqlLegacyRewardJournal(private val ds: DataSource) : LegacyRewardJournal {
         } catch (e: Throwable) { runCatching { c.rollback() }; throw e }
     }
     override fun reserve(event: UUID, slot: Int): Boolean = ds.connection.use { transition(it,event,slot,"PENDING","REVIEW") }
-    override fun finish(event: UUID, slot: Int, acknowledged: Boolean): Boolean = ds.connection.use {
-        transition(it,event,slot,"REVIEW",if (acknowledged) "ACKNOWLEDGED" else "FAILED")
+    override fun finish(event: UUID, slot: Int, acknowledged: Boolean): Boolean = ds.connection.use { c ->
+        // Bukkit's true means command dispatch was accepted, not that its downstream effect committed.
+        c.prepareStatement("""UPDATE koth_legacy_payouts SET state=CASE
+            WHEN ?=0 THEN 'FAILED' WHEN kind='CONSOLE' THEN 'VERIFY_COMMAND' ELSE 'ACKNOWLEDGED' END
+            WHERE event=? AND slot=? AND state='REVIEW'""").use { s ->
+            s.setInt(1,if (acknowledged) 1 else 0); s.setString(2,event.toString()); s.setInt(3,slot); s.executeUpdate()==1
+        }
     }
     private fun ResultSet.record() = LegacyPayoutRow(getLong("id"),getString("event"),getString("arena"),getInt("slot"),
         getString("state"),getString("kind"),getString("target"),getString("payload"),getString("note"))
     override fun outstanding(after: Long): List<LegacyPayoutRow> = ds.connection.use { c ->
-        c.prepareStatement("""SELECT * FROM koth_legacy_payouts WHERE id>? AND state IN ('PLANNING','PENDING','REVIEW','FAILED')
+        c.prepareStatement("""SELECT * FROM koth_legacy_payouts WHERE id>? AND state IN ('PLANNING','PENDING','REVIEW','FAILED','VERIFY_COMMAND')
             ORDER BY id LIMIT 10""").use { s ->
             s.setLong(1,after); s.executeQuery().use { r -> buildList { while (r.next()) add(r.record()) } }
         }
@@ -69,7 +74,7 @@ class SqlLegacyRewardJournal(private val ds: DataSource) : LegacyRewardJournal {
         if (actor.isBlank() || actor.length > 128 || evidence.isBlank() || evidence.length > 512) return false
         return ds.connection.use { c ->
             c.prepareStatement("""UPDATE koth_legacy_payouts SET note=state||' -> '||?, state=?
-                WHERE id=? AND state IN ('PLANNING','PENDING','REVIEW','FAILED')""").use { s ->
+                WHERE id=? AND state IN ('PLANNING','PENDING','REVIEW','FAILED','VERIFY_COMMAND')""").use { s ->
                 s.setString(1,"${Instant.now()} $actor: $evidence"); s.setString(2,if(confirmed) "CONFIRMED" else "CLOSED")
                 s.setLong(3,id); s.executeUpdate()==1
             }
