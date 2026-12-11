@@ -246,11 +246,14 @@ class KothService(
          * going; any other guild joins the first side whose leader it is directly allied with, or leads a side of its own.
          */
         internal fun allySides(teams: List<TeamId>, holder: TeamId?, allied: (TeamId, TeamId) -> Boolean): Map<TeamId, TeamId> {
-            val leaders = mutableListOf<TeamId>()
+            // The incumbent can still lead its direct allies after its last member leaves. It is
+            // only a candidate leader, never an occupant: an empty or unrelated point cannot keep it.
+            val leaders = listOfNotNull(holder?.takeIf { it.mode == TeamMode.GUILD }).toMutableList()
             val sides = linkedMapOf<TeamId, TeamId>()
-            (listOfNotNull(holder?.takeIf { it in teams }) + teams).distinct().forEach { team ->
-                val leader = leaders.firstOrNull { it.mode == TeamMode.GUILD && team.mode == TeamMode.GUILD && allied(it, team) }
-                    ?: team.also { leaders += it }
+            teams.distinct().forEach { team ->
+                val leader = leaders.firstOrNull {
+                    it == team || (it.mode == TeamMode.GUILD && team.mode == TeamMode.GUILD && allied(it, team))
+                } ?: team.also { leaders += it }
                 sides[team] = leader
             }
             return sides
@@ -1281,13 +1284,18 @@ class KothService(
 
     /** Each team on the point mapped to the side it plays for; without allies-help every team is its own side. */
     private fun alliedSides(event: KothEvent, teams: List<TeamId>): Map<TeamId, TeamId> {
-        if (!event.arena.alliesHelp || teams.count { it.mode == TeamMode.GUILD } < 2) return teams.associateWith { it }
+        if (!event.arena.alliesHelp) return teams.associateWith { it }
+        val holder = event.currentController?.takeIf { it.mode == TeamMode.GUILD }
+        // resolveTeams supplies distinct occupants. A lone guild may be helping an absent holder.
+        val needsAllianceCheck = if (holder != null) teams.any { it.mode == TeamMode.GUILD && it != holder }
+            else teams.count { it.mode == TeamMode.GUILD } >= 2
+        if (!needsAllianceCheck) return teams.associateWith { it }
         val now = clock.instant()
         // Alliances change rarely; reading them at most every five seconds keeps the per-second tick cheap.
         val graph = allianceCache?.takeIf { Duration.between(it.first, now).seconds < 5 }?.second
             ?: runCatching { guilds.allianceGraph() }.getOrNull().also { allianceCache = now to it }
             ?: return teams.associateWith { it }
-        return allySides(teams, event.currentController) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
+        return allySides(teams, holder) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
     }
 
     private fun consumeRecipientBudget(event: KothEvent): Boolean {
