@@ -291,6 +291,10 @@ class KothCommand(
         }
         when (args[0].lowercase()) {
             "help" -> sendHelp(sender, args.getOrNull(1).equals("all", true))
+            "payouts" -> {
+                if (!sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("command.error.no_permission"))
+                else legacyPayoutCommand(sender, kothService.legacyRewards, args.drop(1))
+            }
             "reply" -> if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player")) else {
                 val text = args.drop(1).joinToString(" ")
                 val setupAt = setup?.promptOpenedAt(sender.uniqueId)
@@ -363,7 +367,7 @@ class KothCommand(
                 if (canStartFromCommand(sender)) add("start")
                 if (canStartPrivate(sender) || canJoinPrivate(sender)) add("private")
                 if (admin) addAll(listOf("setup", "manage", "schedules", "rewards", "displays", "stop", "status", "lock", "holds", "reviewmatch",
-                    "reports", "reconcile", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "layout", "sound", "reply", "reload"))
+                    "reports", "reconcile", "payouts", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "layout", "sound", "reply", "reload"))
             }
             2 -> when (sub) {
                 "start" -> if (canStartFromCommand(sender)) arenaIds else emptyList()
@@ -451,6 +455,7 @@ class KothCommand(
         row("/ekoth layout <list|use|save|import|preview|rename|delete|rotation> <arena>", "Named designs an arena can build")
         row("/ekoth sound <start|capture|lost|victory|all>", "Hear a KOTH sound as players do")
         row("/ekoth holds", "Matches waiting for review")
+        row("/ekoth payouts", "Review unsettled legacy reward operations")
         if (!detailed) { row("/ekoth help all", "Every staff command"); return }
         row("/ekoth reviewmatch <match> <approve|reject> <note>", "Decide a held match")
         row("/ekoth reports <match>", "Full report for one match")

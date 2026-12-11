@@ -15,6 +15,9 @@ import java.time.*
 import java.util.UUID
 
 class ProtectedRewardsIntegrationTest {
+    @org.junit.jupiter.api.io.TempDir lateinit var payoutDirectory: java.io.File
+    private fun payoutJournal() = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(
+        org.sqlite.SQLiteDataSource().apply { url="jdbc:sqlite:${payoutDirectory.resolve("payouts.db")}" }).also { it.init() }
     private val world=mockk<World>()
     private val a=UUID.randomUUID(); private val b=UUID.randomUUID()
     private val p1=mockk<Player>(relaxed=true); private val p2=mockk<Player>(relaxed=true); private val enemy=mockk<Player>(relaxed=true)
@@ -54,6 +57,7 @@ class ProtectedRewardsIntegrationTest {
         val s=KothService(cfgLoader={ EnthusiaKothConfig(rewardProtection=protection,display=DisplayConfig(false),rewards=mapOf("score" to RewardConfig(guildVaultMoney=10.0))) },
             stats=stats,economy=mockk(relaxed=true),guilds=guilds,displayService=mockk(relaxed=true),fireworkService=mockk(relaxed=true),discordWebhook=mockk(relaxed=true),zoneBorderService=mockk(relaxed=true),
             lang=lang,arenaResolver={arena},queueStore=InMemoryEventQueueStore(),clock=clock,logger={_,_->},protectionStore=store,
+            legacyRewards = payoutJournal(),
             progressionSink=sink,progressionPolicy={progression})
         assertTrue(s.startEvent(arena,teamMode=TeamMode.GUILD))
         hill=listOf(enemy); repeat(30) { s.tick() }

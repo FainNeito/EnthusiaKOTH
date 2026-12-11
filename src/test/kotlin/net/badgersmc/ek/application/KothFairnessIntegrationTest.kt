@@ -21,6 +21,9 @@ import java.util.UUID
 private val TRIUMPH_DELAYS = net.badgersmc.ek.config.VICTORY_TRIUMPH.map { it.delayTicks }.filter { it > 0L }
 
 class KothFairnessIntegrationTest {
+    @org.junit.jupiter.api.io.TempDir lateinit var payoutDirectory: java.io.File
+    private fun payoutJournal() = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(
+        org.sqlite.SQLiteDataSource().apply { url="jdbc:sqlite:${payoutDirectory.resolve("payouts.db")}" }).also { it.init() }
     private val now = Instant.parse("2026-10-08T16:00:00Z")
     private val guild = UUID.randomUUID()
     private val capper = mockk<Player>(relaxed = true)
@@ -62,6 +65,7 @@ class KothFairnessIntegrationTest {
             discordWebhook = mockk(relaxed = true), zoneBorderService = mockk(relaxed = true), lang = lang,
             arenaResolver = { null }, queueStore = InMemoryEventQueueStore(), clock = Clock.fixed(now, ZoneOffset.UTC),
             logger = { _, _ -> }, notificationsEnabled = { !mute || it !== idle },
+            legacyRewards = payoutJournal(),
             captureAudience = { _, player -> !localAudience || player in localPlayers },
             scheduleSound = { delay, action -> delayedSounds.add(delay to action); Unit },
         )
