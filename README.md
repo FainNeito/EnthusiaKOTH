@@ -101,14 +101,16 @@ A global lock state controls which of these are allowed:
 - `MANUAL_LOCKED` — only scheduled, private-test and admin starts are allowed.
 - `ALL_LOCKED` — no KOTH starts are allowed.
 
-Manual starts can have separate **basic** and **advanced** Vault economy costs. The current live values are both 0, but arena availability is currently disabled.
+Regular players can browse arenas and participate, but cannot start events by default. Grant selected staff `enthusiakoth.start.basic` (or `enthusiakoth.start.advanced`, which includes basic) for paid command and menu starts. Keep the broader `enthusiakoth.admin` for administrators: its command starts bypass the paid tiers. Console and scheduled starts are separate. Review existing permission-manager grants and wildcards when upgrading; explicit server grants are still honored.
+
+Authorized staff see **Start a KOTH** on the home menu when manual starts are enabled. **Arenas** is read-only for everyone. Manual starts can have separate **basic** and **advanced** Vault economy costs.
 
 ## KOTH flares
 
 The plugin supports special KOTH flare items. A valid flare can be used to start its configured KOTH when:
 
 - flare use is enabled,
-- the player has permission,
+- the player has both `enthusiakoth.flare.use` and a manual start tier; possession of an old flare or a legacy flare-only grant does not authorize a start,
 - start locks allow it,
 - the target arena/start request is otherwise valid.
 
