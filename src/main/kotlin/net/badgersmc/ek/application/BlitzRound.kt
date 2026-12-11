@@ -34,10 +34,13 @@ data class BlitzRound(
             }.getOrNull()?.takeIf { it.round in 1..it.rounds }
         }
 
-        /** The rotation for one blitz: configured arenas that are loaded, else every loaded arena, shifted so each blitz opens somewhere new. */
-        fun rotation(cfg: BlitzConfig, available: Collection<KothArena>, date: LocalDate, startIndex: Int): List<KothArena> {
-            val byId = available.associateBy { it.id }
-            val order = if (cfg.arenas.isEmpty()) available.sortedBy { it.id } else cfg.arenas.mapNotNull(byId::get)
+        fun rotation(cfg: BlitzConfig, available: Collection<KothArena>, date: LocalDate, startIndex: Int): List<KothArena> =
+            rotationBy(cfg, available, date, startIndex, KothArena::id)
+
+        /** Rotate the configured roster, independently of which Bukkit worlds have finished loading. */
+        internal fun <T> rotationBy(cfg: BlitzConfig, available: Collection<T>, date: LocalDate, startIndex: Int, id: (T) -> String): List<T> {
+            val byId = available.associateBy(id)
+            val order = if (cfg.arenas.isEmpty()) available.sortedBy(id) else cfg.arenas.mapNotNull(byId::get)
             if (order.isEmpty()) return emptyList()
             val shift = Math.floorMod(date.toEpochDay() * 7 + startIndex, order.size.toLong()).toInt()
             return order.drop(shift) + order.take(shift)
