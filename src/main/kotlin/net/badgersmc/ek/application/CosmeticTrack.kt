@@ -2,6 +2,9 @@ package net.badgersmc.ek.application
 
 /** A strictly tag-only companion to the ordinary payout journal, not a second economy. */
 object CosmeticTrack {
+    // Keep the same unique challenge ID but distinguish new bundles from legacy same-name TAG grants.
+    const val CLAIM_KIND = "KOTH_TAG"
+
     data class Bundle(val rule: ChallengeRule, val title: String, val effects: String, val extra: String? = null)
     val bundles = listOf(
         Bundle(ChallengeRule("first_ascent", 1, 1, 1, 1, 120, "koth_first_ascent"),
@@ -35,6 +38,11 @@ object CosmeticTrack {
     }
 
     fun describes(tag: String): Bundle? = bundles.firstOrNull { it.rule.tag == tag }
+
+    fun describes(claim: ProgressionClaim): Bundle? =
+        if (claim.kind != CLAIM_KIND) null else describes(claim.value)?.takeIf {
+            claim.id == "challenge:${it.rule.id}:${claim.player}:tag"
+        }
 
     fun availability(rule: ChallengeRule, activeArenas: Int, protected: Boolean, earned: Boolean): String = when {
         earned -> "Earned. Check your KOTH rewards."

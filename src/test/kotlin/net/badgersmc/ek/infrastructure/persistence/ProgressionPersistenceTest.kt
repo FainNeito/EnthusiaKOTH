@@ -40,7 +40,13 @@ class ProgressionPersistenceTest {
         }
         val restarted=SqlProgressionStore(ds) { cfg }; restarted.init()
         assertEquals(3,restarted.playerClaims(p).size)
-        assertTrue(restarted.claims(p).all { it.kind=="TAG" && it.player==p && it.amount==1L })
+        val claimed = restarted.playerClaims(p).first()
+        assertTrue(restarted.transition(claimed.id,p,"PENDING","SENDING"))
+        val paused = SqlProgressionStore(ds) { ProgressionPolicy() }; paused.init()
+        paused.recoverIdempotentClaims()
+        assertEquals("PENDING", paused.playerClaims(p).single { it.id == claimed.id }.status)
+        assertNotNull(CosmeticTrack.describes(paused.playerClaims(p).single { it.id == claimed.id }))
+        assertTrue(restarted.claims(p).all { it.kind==CosmeticTrack.CLAIM_KIND && it.player==p && it.amount==1L })
         assertEquals(setOf("first_ascent","contender","veteran"),restarted.progress(p)!!.keys)
         assertNull(restarted.exclusiveOwner("sovereign_crown"))
     }

@@ -49,7 +49,7 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
                 } else "Payout uncertain or rejected; staff reconciliation required."
             }
             "LORE" -> queueLore(claim)
-            "TAG" -> queueTag(claim)
+            "TAG", CosmeticTrack.CLAIM_KIND -> queueTag(claim)
             "CHOICE" -> "Choose a package in /ekoth claims."
             else -> "Staff-managed claim."
         }
@@ -72,7 +72,8 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
 
     private fun queueTag(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull() ?: return "Tags unavailable; claim retained."
-        if (CosmeticTrack.describes(c.value) != null && !completeBundle(service,c.value)) {
+        if (c.kind == CosmeticTrack.CLAIM_KIND &&
+            (CosmeticTrack.describes(c) == null || !completeBundle(service,c.value))) {
             return "KOTH collection unavailable; claim retained."
         }
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."

@@ -170,7 +170,7 @@ class ProgressionController(
             "claims" -> store.playerClaims(player.uniqueId).forEach { c ->
                 val pending=c.status=="PENDING"
                 val (statusText,statusColor)=claimStatus(c.status)
-                val bundle = if (c.kind == "TAG") CosmeticTrack.describes(c.value) else null
+                val bundle = CosmeticTrack.describes(c)
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
                     if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
                     bundle?.let { text(it.effects) },
@@ -292,7 +292,7 @@ class ProgressionController(
         else -> Triple(Material.GRAY_DYE,"Older match",MenuStyle.MUTED)
     }
     private fun claimIcon(kind:String)=when(kind) { "MONEY" -> Material.GOLD_INGOT; "LORE" -> Material.ENCHANTED_BOOK; "CHOICE" -> Material.BUNDLE; else -> Material.PAPER }
-    private fun claimKind(value:String)=when(value) { "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
+    private fun claimKind(value:String)=when(value) { CosmeticTrack.CLAIM_KIND -> "Tag + cosmetics"; "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
     private fun claimStatus(value:String):Pair<String,net.kyori.adventure.text.format.TextColor> = when(value) {
         "PENDING" -> "Ready to claim" to MenuStyle.GOLD; "SENDING" -> "Being delivered" to MenuStyle.GOLD
         "QUEUED" -> "Queued for delivery" to MenuStyle.GOLD; "REVIEW" -> "Waiting for staff review" to MenuStyle.GOLD

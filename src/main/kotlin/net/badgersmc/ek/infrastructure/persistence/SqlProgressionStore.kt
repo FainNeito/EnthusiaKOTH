@@ -122,7 +122,8 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
                             s.setLong(4,match.at.toEpochMilli()); s.executeUpdate() == 1
                         }
                         // A title is earned individually; the physical relic has one lifetime owner.
-                        if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,"TAG",rule.tag,1)
+                        if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,
+                            if (cfg.cosmeticTrack) CosmeticTrack.CLAIM_KIND else "TAG",rule.tag,1)
                         if (owns && rule.loreDefinition.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:relic",p.player,"LORE",rule.loreDefinition,1)
                     }
                 }
@@ -181,7 +182,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         }
     }
     fun recoverIdempotentClaims() = source.connection.use { c ->
-        c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG') AND $notDeferredCrownClaim").use {
+        c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG','${CosmeticTrack.CLAIM_KIND}') AND $notDeferredCrownClaim").use {
             it.bindDeferredCrownPrefix(1)
             it.executeUpdate()
         }
