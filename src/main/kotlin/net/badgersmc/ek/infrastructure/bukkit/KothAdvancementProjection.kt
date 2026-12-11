@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import io.github.badgersmc.advancements.pilot.ProjectionService
+import net.badgersmc.ek.application.LegacyCrownClaimPolicy
 import net.badgersmc.ek.infrastructure.persistence.SqlProgressionStore
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -17,7 +18,7 @@ class KothAdvancementProjection(private val plugin:JavaPlugin,private val settin
         val keys=rules.map { "${it.id}:${it.wins}:${it.opponents}:${it.arenas}:${it.days}:${it.seconds}:${it.exclusive}" }
         if(current !== provider || keys != signature) {
             val nodes=rules.mapIndexed { index,rule -> ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,
-                rule.id.replace('_',' '),listOf("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
+                LegacyCrownClaimPolicy.displayName(rule.id) { rule.id.replace('_',' ') },listOf("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
                     "${rule.arenas} arenas; ${rule.days} UTC days; ${rule.seconds} scoring seconds",
                     if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH"),
                 if(rule.id.endsWith("crown")) Material.NETHERITE_HELMET else Material.NETHERITE_SWORD,

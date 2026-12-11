@@ -146,7 +146,7 @@ class ProgressionController(
                 }
                 val progress=store.progress(player.uniqueId)
                 add(MenuEntry(Material.EXPERIENCE_BOTTLE,Component.text("Challenge progress",MenuStyle.GOLD),
-                    (progress?.map { line(MenuStyle.label(it.key),"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
+                    (progress?.map { line(challengeDisplayName(it.key),"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
             }
             "history" -> store.history(100).forEach { m ->
                 add(MenuEntry(if(m.winner==null) Material.GRAY_DYE else Material.LIME_DYE,
@@ -172,7 +172,7 @@ class ProgressionController(
                 settings.policy().releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
-                        Component.text(MenuStyle.label(rule.id),MenuStyle.GOLD),listOf(
+                        Component.text(challengeDisplayName(rule.id),MenuStyle.GOLD),listOf(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
@@ -268,6 +268,7 @@ class ProgressionController(
         else -> Triple(Material.GRAY_DYE,"Older match",MenuStyle.MUTED)
     }
     private fun claimIcon(kind:String)=when(kind) { "MONEY" -> Material.GOLD_INGOT; "LORE" -> Material.ENCHANTED_BOOK; "CHOICE" -> Material.BUNDLE; else -> Material.PAPER }
+    private fun challengeDisplayName(id: String) = LegacyCrownClaimPolicy.displayName(id) { MenuStyle.label(id) }
     private fun claimKind(value:String)=when(value) { "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
     private fun claimStatus(value:String):Pair<String,net.kyori.adventure.text.format.TextColor> = when(value) {
         "PENDING" -> "Ready to claim" to MenuStyle.GOLD; "SENDING" -> "Being delivered" to MenuStyle.GOLD

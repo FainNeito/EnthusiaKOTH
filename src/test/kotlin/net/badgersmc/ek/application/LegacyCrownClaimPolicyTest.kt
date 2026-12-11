@@ -5,6 +5,14 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class LegacyCrownClaimPolicyTest {
+    @Test fun crownTitleDoesNotRenameTheSavedChallengeKey() {
+        org.junit.jupiter.api.Assertions.assertEquals("sovereign_crown", LegacyCrownClaimPolicy.CHALLENGE_ID)
+        org.junit.jupiter.api.Assertions.assertEquals("Crown of Sorrow",
+            LegacyCrownClaimPolicy.displayName(LegacyCrownClaimPolicy.CHALLENGE_ID) { "Sovereign Crown" })
+        org.junit.jupiter.api.Assertions.assertEquals("Contender",
+            LegacyCrownClaimPolicy.displayName("contender") { "Contender" })
+    }
+
     @Test fun `Crown tag and relic claim namespace is held even if old owner is not canonical`() {
         val player=UUID.randomUUID()
         fun claim(id: String, kind: String = "LORE") = ProgressionClaim(id,player,kind,"definition",1,"PENDING","")

@@ -6,6 +6,9 @@ object LegacyCrownClaimPolicy {
     const val CLAIM_PREFIX = "challenge:$CHALLENGE_ID:"
     const val DISPLAY_NAME = "Crown of Sorrow"
 
+    fun displayName(challengeId: String, fallback: () -> String): String =
+        if (challengeId == CHALLENGE_ID) DISPLAY_NAME else fallback()
+
     fun isDeferredClaim(claim: ProgressionClaim): Boolean {
         val suffix = when (claim.kind) {
             "TAG" -> "tag"
