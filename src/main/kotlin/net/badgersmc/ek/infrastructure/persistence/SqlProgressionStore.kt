@@ -11,6 +11,15 @@ import javax.sql.DataSource
 /** Own database only. Acceptance is checked against the protected outcome ledger. */
 class SqlProgressionStore(private val source: DataSource, private val policy: () -> ProgressionPolicy) :
     MatchProgressionSink, KothProgressionV1 {
+    // Match the reserved prefix and kind/suffix, including historical noncanonical owner components.
+    // substr is literal; LIKE would treat the underscore in the challenge ID as a wildcard.
+    private val notDeferredCrownClaim = """NOT (substr(id,1,?)=? AND
+        ((kind='TAG' AND substr(id,-4)=':tag') OR (kind='LORE' AND substr(id,-6)=':relic')))"""
+    private fun java.sql.PreparedStatement.bindDeferredCrownPrefix(start:Int) {
+        val prefix=LegacyCrownClaimPolicy.CLAIM_PREFIX
+        setInt(start,prefix.length)
+        setString(start+1,prefix)
+    }
     private data class Cached(val policy:ProgressionPolicy,val revision:Long,val value:Map<String,Int>)
     private val revision=java.util.concurrent.atomic.AtomicLong()
     private val progressCache=object:LinkedHashMap<UUID,Cached>(512,0.75f,true) {
@@ -98,18 +107,16 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
             }
             recipients.sortedWith(compareByDescending<MatchContribution> { it.seconds }.thenBy { it.player.toString() }).forEach { p ->
                 val totals = totals(c,p.player)
-                cfg.challenges.filter { totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
+                cfg.releaseChallenges.filter { totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
                     val earned = c.prepareStatement("INSERT OR IGNORE INTO koth_challenge_awards VALUES(?,?,?,?)").use { s ->
                         s.setString(1,p.player.toString()); s.setString(2,rule.id); s.setLong(3,match.at.toEpochMilli())
                         s.setString(4,match.eventId.toString()); s.executeUpdate() == 1
                     }
                     if (earned) {
-                        // The old one-shot Crown issuer cannot prove safe equipment or recovery.
-                        // Keep the tag path, but never reserve or create a physical Crown claim here.
-                        val owns = rule.id != LegacyCrownClaimPolicy.CHALLENGE_ID && (!rule.exclusive || c.prepareStatement("INSERT OR IGNORE INTO koth_exclusive_owners VALUES(?,?,?,?)").use { s ->
+                        val owns = !rule.exclusive || c.prepareStatement("INSERT OR IGNORE INTO koth_exclusive_owners VALUES(?,?,?,?)").use { s ->
                             s.setString(1,rule.id); s.setString(2,p.player.toString()); s.setString(3,match.eventId.toString())
                             s.setLong(4,match.at.toEpochMilli()); s.executeUpdate() == 1
-                        })
+                        }
                         // A title is earned individually; the physical relic has one lifetime owner.
                         if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,"TAG",rule.tag,1)
                         if (owns && rule.loreDefinition.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:relic",p.player,"LORE",rule.loreDefinition,1)
@@ -153,9 +160,15 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         }
     }
 
-    fun claims(player:UUID):List<ProgressionClaim> = source.connection.use { c ->
-        c.prepareStatement("SELECT * FROM koth_claims WHERE player=? ORDER BY rowid DESC LIMIT 200").use { s ->
-            s.setString(1,player.toString()); s.executeQuery().use { r -> buildList { while(r.next()) add(ProgressionClaim(r.getString("id"),player,r.getString("kind"),r.getString("value"),r.getLong("amount"),r.getString("status"),r.getString("detail"))) } }
+    fun claims(player:UUID):List<ProgressionClaim> = readClaims(player, includeDeferred = true)
+    /** The player-facing limit must not count the deferred historical Crown claims. */
+    fun playerClaims(player:UUID):List<ProgressionClaim> = readClaims(player, includeDeferred = false)
+    private fun readClaims(player:UUID,includeDeferred:Boolean):List<ProgressionClaim> = source.connection.use { c ->
+        val visibility=if(includeDeferred) "" else " AND $notDeferredCrownClaim"
+        c.prepareStatement("SELECT * FROM koth_claims WHERE player=?$visibility ORDER BY rowid DESC LIMIT 200").use { s ->
+            s.setString(1,player.toString())
+            if(!includeDeferred) s.bindDeferredCrownPrefix(2)
+            s.executeQuery().use { r -> buildList { while(r.next()) add(ProgressionClaim(r.getString("id"),player,r.getString("kind"),r.getString("value"),r.getLong("amount"),r.getString("status"),r.getString("detail"))) } }
         }
     }
     fun transition(id:String,player:UUID,from:String,to:String,detail:String=""):Boolean = source.connection.use { c ->
@@ -163,9 +176,12 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
             s.setString(1,to); s.setString(2,detail.take(1000)); s.setString(3,id); s.setString(4,player.toString()); s.setString(5,from); s.executeUpdate()==1
         }
     }
-    fun recoverIdempotentClaims() = source.connection.use { c -> c.createStatement().use {
-        it.executeUpdate("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG')")
-    } }
+    fun recoverIdempotentClaims() = source.connection.use { c ->
+        c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG') AND $notDeferredCrownClaim").use {
+            it.bindDeferredCrownPrefix(1)
+            it.executeUpdate()
+        }
+    }
     fun pendingGuildClaims(): List<ProgressionClaim> = source.connection.use { c -> c.createStatement().use { s ->
         s.executeQuery("SELECT * FROM koth_claims WHERE kind='GUILD_XP' AND status='PENDING' LIMIT 20").use { r -> buildList {
             while(r.next()) add(ProgressionClaim(r.getString("id"),UUID.fromString(r.getString("player")),r.getString("kind"),r.getString("value"),1,r.getString("status"),r.getString("detail")))
@@ -294,7 +310,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         progressCache[player]?.takeIf { it.policy==cfg && it.revision==currentRevision }?.let { return it.value.toMap() }
         source.connection.use { c ->
             val totals=totals(c,player)
-            cfg.challenges.associate { rule ->
+            cfg.releaseChallenges.associate { rule ->
                 val earned=c.prepareStatement("SELECT 1 FROM koth_challenge_awards WHERE player=? AND challenge=?").use { s ->
                     s.setString(1,player.toString()); s.setString(2,rule.id); s.executeQuery().use { it.next() }
                 }

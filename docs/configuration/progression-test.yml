@@ -36,6 +36,7 @@ challenges:
     days: 14
     seconds: 10800
     tag: ''
+  # Crown of Sorrow (future; excluded from the initial release at runtime).
   sovereign_crown:
     wins: 150
     opponents: 35

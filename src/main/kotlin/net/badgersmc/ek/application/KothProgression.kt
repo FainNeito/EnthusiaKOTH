@@ -21,6 +21,11 @@ data class ProgressionPolicy(
     val minimumRosterAgeSeconds: Long = 0,
     val integrity: IntegrityPolicy = IntegrityPolicy(),
 ) {
+    // Saved and frozen policies retain their original challenge IDs. The first release
+    // neither presents nor grants the legacy Crown quest, even if a saved row is configured.
+    val releaseChallenges: List<ChallengeRule>
+        get() = challenges.filterNot { it.id == LegacyCrownClaimPolicy.CHALLENGE_ID }
+
     fun validate() {
         integrity.validate()
         require(poolCents in 0..100_000_000 && packageUnits in 0..100)

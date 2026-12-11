@@ -96,7 +96,8 @@ class ProgressionController(
             val overlap=arenas().values.filter { it.id != a.id && EventConcurrency.overlaps(a,it) }.map { it.id }
             add("${a.id}: world=$loaded; WorldGuard=${region ?: "cuboid"}; schedules=${a.schedule.size}; possible overlap=$overlap")
         }
-        add("Exclusive definitions: ${p.challenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
+        add("Exclusive definitions: ${p.releaseChallenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
+        add("${LegacyCrownClaimPolicy.DISPLAY_NAME}: held for a later release.")
         add("Lore templates, Signature authenticity, item texture and XP command are manual TEST gates.")
     }
     private fun eligibility(sender:CommandSender):List<String> = buildList {
@@ -114,7 +115,7 @@ class ProgressionController(
         fun add(entry:MenuEntry, action:(()->Unit)?=null) { action?.let { actions[entries.size]=it }; entries+=entry }
         when(page) {
             "home" -> {
-                val ready=store.claims(player.uniqueId).count { it.status=="PENDING" }
+                val ready=store.playerClaims(player.uniqueId).count { it.status=="PENDING" }
                 add(entry(Material.DIAMOND_SWORD,"Challenges",listOf(text("Long-term goals and exclusive prizes."),hint("Click to see your progress")))) { open(player,"challenges") }
                 add(entry(Material.CHEST,"Your rewards",listOfNotNull(text("Claim what you have earned."),
                     if(ready>0) line("Ready to claim",ready) else null,hint("Click to open")),glow=ready>0)) { open(player,"claims") }
@@ -154,7 +155,7 @@ class ProgressionController(
                         line("Winner",winnerName(m.winner)),line("Result",MenuStyle.label(m.detail.substringBefore(';').ifBlank { "-" })),
                         hint("Click to print the full report")))) { player.closeInventory(); command(player,arrayOf("reports",m.id)) }
             }
-            "claims" -> store.claims(player.uniqueId).forEach { c ->
+            "claims" -> store.playerClaims(player.uniqueId).forEach { c ->
                 val pending=c.status=="PENDING"
                 val (statusText,statusColor)=claimStatus(c.status)
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
@@ -169,7 +170,7 @@ class ProgressionController(
             }
             else -> {
                 val progress=store.progress(player.uniqueId)
-                settings.policy().challenges.forEach { rule ->
+                settings.policy().releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
                         Component.text(MenuStyle.label(rule.id),MenuStyle.GOLD),listOf(

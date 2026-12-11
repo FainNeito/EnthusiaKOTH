@@ -20,10 +20,10 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     fun loreAvailable(): Boolean = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) != null }.getOrDefault(false)
     fun tagsAvailable(): Boolean = runCatching { Bukkit.getServicesManager().load(TagService::class.java) != null }.getOrDefault(false)
     fun definitionIssues(policy: net.badgersmc.ek.application.ProgressionPolicy): List<String> = buildList {
-        val definitions=(policy.challenges.map { it.loreDefinition }+policy.packages.map { it.loreDefinition }).filter(String::isNotBlank).distinct()
+        val definitions=(policy.releaseChallenges.map { it.loreDefinition }+policy.packages.map { it.loreDefinition }).filter(String::isNotBlank).distinct()
         val lore = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) }.getOrNull()
         addAll(definitionReadiness.issues(lore, definitions))
-        val tags=policy.challenges.map { it.tag }.filter(String::isNotBlank).distinct()
+        val tags=policy.releaseChallenges.map { it.tag }.filter(String::isNotBlank).distinct()
         if (tags.isNotEmpty()) {
             val provider=runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull()
             tags.forEach { id ->
@@ -36,7 +36,8 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
         }
     }
     fun redeem(player: UUID, claimId: String): String {
-        val claim = store.claims(player).firstOrNull { it.id == claimId } ?: return "Claim unavailable."
+        val claim = store.playerClaims(player).firstOrNull { it.id == claimId } ?: return "Claim unavailable."
+        if (LegacyCrownClaimPolicy.isDeferredClaim(claim)) return "Claim unavailable."
         if (claim.status != "PENDING") return "Claim status: ${claim.status}."
         return when (claim.kind) {
             "MONEY" -> {
@@ -53,7 +54,6 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
         }
     }
     private fun queueLore(c: ProgressionClaim): String {
-        if (LegacyCrownClaimPolicy.isLegacyRelicClaim(c)) return "Crown delivery is held for safety verification; contact staff."
         val service = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) }.getOrNull() ?: return "LoreItems unavailable; claim retained."
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."
         try {
