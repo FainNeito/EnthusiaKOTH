@@ -8,7 +8,7 @@ object CosmeticTrack {
     data class Bundle(val rule: ChallengeRule, val title: String, val effects: String, val extra: String? = null)
     val bundles = listOf(
         Bundle(ChallengeRule("first_ascent", 1, 1, 1, 1, 120, "koth_first_ascent"),
-            "First Ascent", "Rimefall + Summit Call"),
+            "First Ascent", "Rimefall + Summit Call + Frostline Farewell"),
         Bundle(ChallengeRule("contender", 5, 3, 2, 3, 1800, "koth_contender"),
             "Contender", "Emberwake + Standard Breaker"),
         Bundle(ChallengeRule("veteran", 25, 10, 3, 14, 10800, "koth_veteran"),
