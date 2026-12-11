@@ -25,6 +25,17 @@ class AllySidesTest {
         assertEquals(mapOf(a to a, b to a, d to d), KothService.allySides(listOf(a, b, d), null, ::allied))
     }
 
+    @Test fun `absent holder leads direct allies only and is not a point occupant`() {
+        assertEquals(mapOf(b to a), KothService.allySides(listOf(b), a, ::allied))
+        // c is allied to b but not to the incumbent a; the order of arrival cannot merge c into a.
+        listOf(listOf(b, c), listOf(c, b)).forEach { present ->
+            assertEquals(mapOf(b to a, c to c), KothService.allySides(present, a, ::allied))
+        }
+        assertEquals(mapOf(a to b, c to b), KothService.allySides(listOf(a, c), b, ::allied))
+        assertEquals(mapOf(d to d), KothService.allySides(listOf(d), a, ::allied))
+        assertEquals(emptyMap<TeamId, TeamId>(), KothService.allySides(emptyList(), a, ::allied))
+    }
+
     @Test fun `solo players never merge`() {
         val p = TeamId(TeamMode.SOLO, UUID.randomUUID()); val q = TeamId(TeamMode.SOLO, UUID.randomUUID())
         assertEquals(mapOf(p to p, q to q), KothService.allySides(listOf(p, q), null) { _, _ -> true })

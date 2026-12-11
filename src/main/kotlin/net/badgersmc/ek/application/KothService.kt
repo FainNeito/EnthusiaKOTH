@@ -92,6 +92,7 @@ class KothService(
     private val arenaWarmup: (KothArena) -> Int = { 0 },
     /** The dramatic opening when a KOTH goes live: title, sounds and effects for [audience]. */
     private val liveEffects: (KothEvent, List<Player>) -> Unit = { _, _ -> },
+    val legacyRewards: LegacyRewardJournal? = null,
 ) {
     private val captureSoundLimiter = CaptureSoundLimiter()
     /** The lost note's own cooldown, so a point flipping between teams every second doesn't play it every second. */
@@ -246,11 +247,14 @@ class KothService(
          * going; any other guild joins the first side whose leader it is directly allied with, or leads a side of its own.
          */
         internal fun allySides(teams: List<TeamId>, holder: TeamId?, allied: (TeamId, TeamId) -> Boolean): Map<TeamId, TeamId> {
-            val leaders = mutableListOf<TeamId>()
+            // The incumbent can still lead its direct allies after its last member leaves. It is
+            // only a candidate leader, never an occupant: an empty or unrelated point cannot keep it.
+            val leaders = listOfNotNull(holder?.takeIf { it.mode == TeamMode.GUILD }).toMutableList()
             val sides = linkedMapOf<TeamId, TeamId>()
-            (listOfNotNull(holder?.takeIf { it in teams }) + teams).distinct().forEach { team ->
-                val leader = leaders.firstOrNull { it.mode == TeamMode.GUILD && team.mode == TeamMode.GUILD && allied(it, team) }
-                    ?: team.also { leaders += it }
+            teams.distinct().forEach { team ->
+                val leader = leaders.firstOrNull {
+                    it == team || (it.mode == TeamMode.GUILD && team.mode == TeamMode.GUILD && allied(it, team))
+                } ?: team.also { leaders += it }
                 sides[team] = leader
             }
             return sides
@@ -660,10 +664,26 @@ class KothService(
         if (events[event.id] !== event) return
         val enoughSides = event.isPrivateTest || event.scoringParticipation.teamCount() >= cfgLoader().fairness.minimumParticipatingTeams
         if (candidate != null && !enoughSides) withheldReasons[event.id] = "INSUFFICIENT_SIDES"
-        val winner = protectedWinner(event, candidate.takeIf { enoughSides })
-        event.state = EventState.COMPLETED
-        val wasContested = event.scores.size > 1
         val frozenProgression = progressionMatches[event.id]
+        // Precede protection's irreversible winner reservation with a durable reconciliation handle.
+        val legacyCandidate = candidate?.takeIf { enoughSides && !event.isPrivateTest && frozenProgression?.enabled != true }
+        val ownsLegacyPayout = legacyCandidate != null && try {
+            checkNotNull(legacyRewards) { "Legacy reward journal not installed" }
+                .begin(event.id, event.arena.id, legacyCandidate.storageKey(), clock.instant())
+        } catch (e: Exception) {
+            logger("KOTH ${event.id} legacy payout journal unavailable; no payout will be dispatched", e); false
+        }
+        val winner = protectedWinner(event, candidate.takeIf { enoughSides })
+        if (ownsLegacyPayout && winner == null) runCompletionStep(event, "legacy payout withheld") { legacyRewards!!.withhold(event.id) }
+        event.state = EventState.COMPLETED
+        // Snapshot recipients/chance draws before notifying observers or announcing the win.
+        val prepared = if (ownsLegacyPayout && winner != null) try {
+            val ops = legacyPayoutPlan(event,winner)
+            if (legacyRewards!!.plan(event.id,ops)) ops else null
+        } catch (e: Exception) {
+            logger("KOTH ${event.id} payout planning failed; no dispatch; check /ekoth payouts",e); null
+        } else null
+        val wasContested = event.scores.size > 1
         lifecycle(event, net.badgersmc.ek.api.KothLifecycle.COMPLETED, winner)
         try {
             frozenProgression?.takeIf { it.enabled }?.let { policy ->
@@ -705,13 +725,11 @@ class KothService(
                 }
                 runCompletionStep(event, "capture victory sound") { playCaptureSound(event, CaptureCue.WIN) }
                 if (!event.isPrivateTest) {
-                    runCompletionStep(event, "timestamped win") { stats.recordTimedWin(event.id, winner.storageKey(), event.arena.id, clock.instant()) }
                     runCompletionStep(event, "statistics update") {
-                        stats.incrementWin(winner.storageKey(), event.arena.id)
-                        stats.save()
+                        stats.recordWin(event.id, winner.storageKey(), event.arena.id, clock.instant())
                     }
                     runCompletionStep(event, "reward execution") {
-                        if (frozenProgression?.enabled != true) executeRewards(event, winner)
+                        if (prepared != null) dispatchPlannedLegacyRewards(event.id,checkNotNull(legacyRewards),prepared,logger)
                     }
                 }
             } else {
@@ -779,87 +797,65 @@ class KothService(
             .onFailure { logger("KOTH '${event.arena.id}' moving floor cleanup failed", it) }
     }
 
-    private fun executeRewards(event: KothEvent, winner: TeamId) {
+    private fun legacyPayoutPlan(event: KothEvent, winner: TeamId): List<LegacyReward> {
         protectedMatches[event.id]?.let { recipientBudgets[event.id] = it.config.maximumRecipientCommands }
         val arena = event.arena
         val name = sanitizeName(teamName(winner))
-        // Keep-inventory arenas pay from the lower keep-inventory family unless they name their own reward-family.
-        cfgLoader().rewards[(arena.rewardFamily ?: if (arena.keepInventory) "keep-inventory" else arena.family).lowercase()]?.let { reward ->
-            if (winner.mode == TeamMode.GUILD && reward.guildVaultMoney > 0.0) {
-                val deposited = runCatching { guilds.depositToVault(winner.id, reward.guildVaultMoney, "KOTH win reward") }
-                    .onFailure { logger("Guild reward deposit threw for ${winner.id} amount ${reward.guildVaultMoney}", it) }
-                    .getOrDefault(false)
-                if (!deposited) logger("Guild reward deposit failed for ${winner.id} amount ${reward.guildVaultMoney}", null)
-            } else if (winner.mode == TeamMode.SOLO && reward.soloVaultMoney > 0.0) {
-                val deposited = runCatching { economy.deposit(winner.id, reward.soloVaultMoney) }
-                    .onFailure { logger("Solo Vault reward deposit threw for ${winner.id} amount ${reward.soloVaultMoney}", it) }
-                    .getOrDefault(false)
-                if (!deposited) logger("Solo Vault reward deposit failed for ${winner.id} amount ${reward.soloVaultMoney}", null)
-            }
-        }
-        arena.rewards.forEach { command ->
-            runCatching { executeRewardCommand(command, event, name, winner) }
-                .onFailure { logger("KOTH reward command failed for '${arena.id}'", it) }
-        }
-        arena.chancedRewards.forEach { (command, chance) ->
-            if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) {
-                runCatching { executeRewardCommand(command, event, name, winner) }
-                    .onFailure { logger("KOTH chanced reward command failed for '${arena.id}'", it) }
-            }
-        }
-    }
-
-    private fun executeRewardCommand(command: String, event: KothEvent, name: String, winner: TeamId) {
         val guildId = winner.id.takeIf { winner.mode == TeamMode.GUILD }
-        if (executeBankReward(command, guildId)) return
-        val resolved = command.replace("{PLAYER}", name).replace("{FACTION}", name).replace("{KOTH}", event.arena.id)
-        if (resolved.contains("{CONTRIBUTORS}")) {
-            event.scoringParticipation.eligible(winner, cfgLoader().fairness.contributorMinimumPercent)
-                .mapNotNull { Bukkit.getPlayer(it) }.filter { teamFor(it, event) == winner }
-                .sortedWith(compareByDescending<Player> { event.scoringParticipation.playerSeconds(winner, it.uniqueId) }.thenBy { it.uniqueId.toString() })
-                .filter { consumeRecipientBudget(event) }
-                .forEach { player ->
-                    val rewardCommand = resolved.replace("{CONTRIBUTORS}", player.name).replace("{ALL_ONLINE}", player.name)
-                    runCatching {
-                        if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), rewardCommand)) {
-                            logger("KOTH reward command was rejected: $rewardCommand", null)
-                        }
-                    }.onFailure { logger("KOTH contributor reward command failed for ${player.uniqueId}: $rewardCommand", it) }
+        val ops = mutableListOf<LegacyReward>()
+        val rewards = cfgLoader().rewards[(arena.rewardFamily ?: if (arena.keepInventory) "keep-inventory" else arena.family).lowercase()]
+        if (rewards != null) {
+            if (guildId != null && rewards.guildVaultMoney > 0.0) {
+                ops += LegacyReward("GUILD_BANK", winner.storageKey(), rewards.guildVaultMoney.toString()) {
+                    guilds.depositToVault(guildId, rewards.guildVaultMoney, "KOTH win reward")
                 }
-            return
+            } else if (winner.mode == TeamMode.SOLO && rewards.soloVaultMoney > 0.0) {
+                ops += LegacyReward("VAULT", winner.storageKey(), rewards.soloVaultMoney.toString()) {
+                    economy.deposit(winner.id, rewards.soloVaultMoney)
+                }
+            }
         }
-        if (resolved.contains("{ALL_ONLINE}") && guildId != null) {
-            if (event.id in protectedMatches) {
-                executeRewardCommand(command.replace("{ALL_ONLINE}", "{CONTRIBUTORS}"), event, name, winner)
+        fun console(target: String, command: String, allowed: () -> Boolean = { true }) {
+            ops += LegacyReward("CONSOLE",target,command) { allowed() && Bukkit.dispatchCommand(Bukkit.getConsoleSender(),command) }
+        }
+        fun recipient(player: Player, command: String, mustBeWinner: Boolean) {
+            val id = player.uniqueId
+            val originalName = player.name
+            console(id.toString(),command) {
+                // Never retarget a frozen grant after a disconnect, identity or guild change.
+                Bukkit.getPlayer(id)?.let { live ->
+                    live.name == originalName && (!mustBeWinner || teamFor(live,event) == winner)
+                } == true
+            }
+        }
+        fun expand(command: String) {
+            if (command.startsWith("bank", ignoreCase = true)) {
+                if (guildId == null) return
+                val amount = command.split("\\s+".toRegex()).getOrNull(1)?.toDoubleOrNull()
+                ops += LegacyReward("GUILD_BANK",winner.storageKey(),amount?.toString() ?: command) {
+                    amount != null && guilds.depositToVault(guildId, amount, "KOTH guild reward")
+                }
                 return
             }
-            guilds.onlineMembers(guildId).forEach { member ->
-                val command = resolved.replace("{ALL_ONLINE}", member.name)
-                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) logger("KOTH reward command was rejected: $command", null)
-            }
-        } else if (resolved.contains("{ALL_ONLINE}")) {
-            if (event.id in protectedMatches) {
-                executeRewardCommand(command.replace("{ALL_ONLINE}", "{CONTRIBUTORS}"), event, name, winner)
-                return
-            }
-            Bukkit.getOnlinePlayers().forEach { player ->
-                val command = resolved.replace("{ALL_ONLINE}", player.name)
-                if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command)) logger("KOTH reward command was rejected: $command", null)
-            }
-        } else if (!Bukkit.dispatchCommand(Bukkit.getConsoleSender(), resolved)) {
-            logger("KOTH reward command was rejected: $resolved", null)
+            var resolved = command.replace("{PLAYER}",name).replace("{FACTION}",name).replace("{KOTH}",arena.id)
+            if (event.id in protectedMatches) resolved = resolved.replace("{ALL_ONLINE}","{CONTRIBUTORS}")
+            if ("{CONTRIBUTORS}" in resolved) {
+                event.scoringParticipation.eligible(winner, cfgLoader().fairness.contributorMinimumPercent)
+                    .mapNotNull { Bukkit.getPlayer(it) }.filter { teamFor(it,event) == winner }
+                    .sortedWith(compareByDescending<Player> { event.scoringParticipation.playerSeconds(winner,it.uniqueId) }.thenBy { it.uniqueId.toString() })
+                    .filter { consumeRecipientBudget(event) }.forEach {
+                        recipient(it,resolved.replace("{CONTRIBUTORS}",it.name).replace("{ALL_ONLINE}",it.name),true)
+                    }
+            } else if ("{ALL_ONLINE}" in resolved) {
+                val recipients = guildId?.let { guilds.onlineMembers(it) } ?: Bukkit.getOnlinePlayers()
+                recipients.sortedBy { it.uniqueId.toString() }.forEach { recipient(it,resolved.replace("{ALL_ONLINE}",it.name),guildId != null) }
+            } else console(winner.storageKey(),resolved)
         }
-    }
-
-    private fun executeBankReward(command: String, guildId: UUID?): Boolean {
-        if (!command.startsWith("bank", ignoreCase = true)) return false
-        if (guildId == null) return true
-        val amount = command.split("\\s+".toRegex()).getOrNull(1)?.toDoubleOrNull() ?: return true
-        val deposited = runCatching { guilds.depositToVault(guildId, amount, "KOTH guild reward") }
-            .onFailure { logger("KOTH bank reward threw for $guildId amount $amount", it) }
-            .getOrDefault(false)
-        if (!deposited) logger("KOTH bank reward deposit failed for $guildId amount $amount", null)
-        return true
+        arena.rewards.forEach(::expand)
+        arena.chancedRewards.forEach { (command, chance) ->
+            if (ThreadLocalRandom.current().nextDouble() * 100.0 < chance) expand(command)
+        }
+        return ops
     }
 
     @Synchronized
@@ -1281,13 +1277,18 @@ class KothService(
 
     /** Each team on the point mapped to the side it plays for; without allies-help every team is its own side. */
     private fun alliedSides(event: KothEvent, teams: List<TeamId>): Map<TeamId, TeamId> {
-        if (!event.arena.alliesHelp || teams.count { it.mode == TeamMode.GUILD } < 2) return teams.associateWith { it }
+        if (!event.arena.alliesHelp) return teams.associateWith { it }
+        val holder = event.currentController?.takeIf { it.mode == TeamMode.GUILD }
+        // resolveTeams supplies distinct occupants. A lone guild may be helping an absent holder.
+        val needsAllianceCheck = if (holder != null) teams.any { it.mode == TeamMode.GUILD && it != holder }
+            else teams.count { it.mode == TeamMode.GUILD } >= 2
+        if (!needsAllianceCheck) return teams.associateWith { it }
         val now = clock.instant()
         // Alliances change rarely; reading them at most every five seconds keeps the per-second tick cheap.
         val graph = allianceCache?.takeIf { Duration.between(it.first, now).seconds < 5 }?.second
             ?: runCatching { guilds.allianceGraph() }.getOrNull().also { allianceCache = now to it }
             ?: return teams.associateWith { it }
-        return allySides(teams, event.currentController) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
+        return allySides(teams, holder) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
     }
 
     private fun consumeRecipientBudget(event: KothEvent): Boolean {

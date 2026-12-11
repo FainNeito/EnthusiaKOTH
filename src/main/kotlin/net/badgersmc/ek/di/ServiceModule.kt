@@ -148,6 +148,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         _arenas = _arenas + added
         registerArenaIdentities()
         arenaBuildService.recover(only = added.keys)
+        scheduleService.onArenasLoaded(added.keys)
         hologramService.reload()
         kothService.processQueue()
         return added.keys
@@ -278,6 +279,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         cfgLoader = { config() },
         stats = statsRepository,
         protectionStore = net.badgersmc.ek.infrastructure.persistence.SqlRewardProtectionStore(dataSource).also { it.init() },
+        legacyRewards = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(dataSource).also { it.init() },
         progressionSink = progressionStore,
         progressionPolicy = progressionSettings::policy,
         rewardedStartIssues = ::rewardedStartIssues,

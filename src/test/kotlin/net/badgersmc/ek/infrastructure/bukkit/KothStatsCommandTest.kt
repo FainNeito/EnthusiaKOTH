@@ -32,7 +32,7 @@ class KothStatsCommandTest {
         val guild = UUID.randomUUID()
         every { stats.totalWins("solo:$id") } returns 2
         every { stats.totalWins("guild:$guild") } returns 7
-        every { guilds.playerGuildId(player) } returns guild
+        every { guilds.playerGuildIds(id) } returns setOf(guild)
         every { guilds.guildName(guild) } returns "Alphas"
         command.onCommand(player, mockk<Command>(), "ekoth", arrayOf("stats"))
         verifyOrder {
@@ -41,9 +41,26 @@ class KothStatsCommandTest {
         }
     }
 
+    @Test fun `multi guild memberships each get a named line in stable order`() {
+        val alpha = UUID.randomUUID()
+        val zeta = UUID.randomUUID()
+        every { guilds.playerGuildIds(id) } returns linkedSetOf(zeta, alpha)
+        every { guilds.guildName(alpha) } returns "Alphas"
+        every { guilds.guildName(zeta) } returns "Zetas"
+        every { stats.totalWins("solo:$id") } returns 2
+        every { stats.totalWins("guild:$alpha") } returns 3
+        every { stats.totalWins("guild:$zeta") } returns 7
+        command.onCommand(player, mockk<Command>(), "ekoth", arrayOf("stats"))
+        verifyOrder {
+            player.sendMessage(Component.text("command.error.stats_solo_self[wins=2]"))
+            player.sendMessage(Component.text("command.error.stats_guild[guild=Alphas,wins=3]"))
+            player.sendMessage(Component.text("command.error.stats_guild[guild=Zetas,wins=7]"))
+        }
+    }
+
     @Test fun `a player without a guild sees only their solo wins`() {
         every { stats.totalWins("solo:$id") } returns 0
-        every { guilds.playerGuildId(player) } returns null
+        every { guilds.playerGuildIds(id) } returns emptySet()
         command.onCommand(player, mockk<Command>(), "ekoth", arrayOf("stats"))
         verify(exactly = 1) { player.sendMessage(any<Component>()) }
     }

@@ -291,6 +291,10 @@ class KothCommand(
         }
         when (args[0].lowercase()) {
             "help" -> sendHelp(sender, args.getOrNull(1).equals("all", true))
+            "payouts" -> {
+                if (!sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("command.error.no_permission"))
+                else legacyPayoutCommand(sender, kothService.legacyRewards, args.drop(1))
+            }
             "reply" -> if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player")) else {
                 val text = args.drop(1).joinToString(" ")
                 val setupAt = setup?.promptOpenedAt(sender.uniqueId)
@@ -363,7 +367,7 @@ class KothCommand(
                 if (canStartFromCommand(sender)) add("start")
                 if (canStartPrivate(sender) || canJoinPrivate(sender)) add("private")
                 if (admin) addAll(listOf("setup", "manage", "schedules", "rewards", "displays", "stop", "status", "lock", "holds", "reviewmatch",
-                    "reports", "reconcile", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "layout", "sound", "reply", "reload"))
+                    "reports", "reconcile", "payouts", "history", "readiness", "giveflare", "info", "tp", "arena", "wand", "hologram", "build", "layout", "sound", "reply", "reload"))
             }
             2 -> when (sub) {
                 "start" -> if (canStartFromCommand(sender)) arenaIds else emptyList()
@@ -454,6 +458,7 @@ class KothCommand(
         row("/ekoth layout <list|use|save|import|preview|rename|delete|rotation> <arena>", "Named designs an arena can build")
         row("/ekoth sound <start|capture|lost|victory|all>", "Hear a KOTH sound as players do")
         row("/ekoth holds", "Matches waiting for review")
+        row("/ekoth payouts", "Review unsettled legacy reward operations")
         if (!detailed) { row("/ekoth help all", "Every staff command"); return }
         row("/ekoth reviewmatch <match> <approve|reject> <note>", "Decide a held match")
         row("/ekoth reports <match>", "Full report for one match")
@@ -687,11 +692,15 @@ class KothCommand(
             if (sender == player) lang.msg("command.error.stats_solo_self", "wins" to wins.toString())
             else lang.msg("command.error.stats_solo_other", "player" to player.name, "wins" to wins.toString()),
         )
-        // Guild wins belong to the guild, not to one member, so they are counted on a line of their own.
-        val guildId = runCatching { guilds.playerGuildId(player) }.getOrNull() ?: return
-        val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
-        val guildName = runCatching { guilds.guildName(guildId) }.getOrNull() ?: guildId.toString().take(8)
-        sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
+        // A member can belong to more than one guild. Never pick one by iteration order.
+        val guildIds = runCatching { guilds.playerGuildIds(player.uniqueId) }.getOrDefault(emptySet())
+        val namedGuilds = guildIds.map { id ->
+            id to (runCatching { guilds.guildName(id) }.getOrNull() ?: id.toString().take(8))
+        }.sortedWith(compareBy({ it.second.lowercase() }, { it.first }))
+        for ((guildId, guildName) in namedGuilds) {
+            val guildWins = stats.totalWins(net.badgersmc.ek.domain.TeamId(TeamMode.GUILD, guildId).storageKey())
+            sender.sendMessage(lang.msg("command.error.stats_guild", "guild" to guildName, "wins" to guildWins.toString()))
+        }
     }
 
     private data class ParsedStartOptions(val tier: StartTier?, val teamMode: TeamMode)

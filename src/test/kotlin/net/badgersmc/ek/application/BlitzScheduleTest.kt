@@ -41,7 +41,7 @@ class BlitzScheduleTest {
         assertTrue(service(Instant.parse("2026-11-14T12:00:00Z"), blitz.copy(enabled = false)).occurrencesForDate(saturday).isEmpty())
     }
 
-    @Test fun `configured rotation keeps its order and skips arenas that are not loaded`() {
+    @Test fun `configured rotation keeps its order and skips unknown arena IDs`() {
         val rotation = BlitzRound.rotation(blitz.copy(arenas = listOf("summit", "missing", "capture")), arenas, saturday, 0)
         assertEquals(2, rotation.size)
         assertTrue(rotation.map { it.id } in listOf(listOf("summit", "capture"), listOf("capture", "summit")))
