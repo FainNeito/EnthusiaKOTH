@@ -21,9 +21,10 @@ class KothAdvancementProjection(private val plugin:JavaPlugin,private val settin
             val nodes=rules.mapIndexed { index,rule ->
                 val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                 ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,
-                bundle?.title ?: rule.id.replace('_',' '),listOf("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
+                bundle?.title ?: rule.id.replace('_',' '),listOfNotNull("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
                     "${rule.arenas} arenas; ${rule.days} UTC days; ${rule.seconds} scoring seconds",
-                    bundle?.effects ?: if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH"),
+                    bundle?.effects ?: if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH",
+                    bundle?.extra),
                 if(rule.id.endsWith("crown")) Material.NETHERITE_HELMET else Material.NETHERITE_SWORD,
                 if(rule.exclusive) "CHALLENGE" else "GOAL",index.toFloat(),0f) }
             if(nodes.isEmpty()) { current.removeTree(plugin,"ekoth"); provider=current; signature=keys; return }

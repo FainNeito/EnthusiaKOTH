@@ -174,6 +174,7 @@ class ProgressionController(
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
                     if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
                     bundle?.let { text(it.effects) },
+                    bundle?.extra?.let(::text),
                     Component.text("Status: ",MenuStyle.MUTED).append(Component.text(statusText,statusColor)),
                     c.detail.takeIf { it.isNotBlank() }?.let(::text),
                     hint(when { c.kind=="CHOICE" && pending -> "Click to choose a package"; pending -> "Click to claim"; else -> "Click to check delivery" })),
@@ -196,6 +197,7 @@ class ProgressionController(
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
                             bundle?.let { text("Tag + " + it.effects) },
+                            bundle?.extra?.let(::text),
                             if (bundle != null && !bundlesReady) text("Collection offline. Earned claims are kept.")
                             else if(bundle != null) text(CosmeticTrack.availability(rule, activeArenas, cfg().rewardProtection.enabled, percent == 100))
                             else if(!rule.exclusive) text("Every player can earn this.")

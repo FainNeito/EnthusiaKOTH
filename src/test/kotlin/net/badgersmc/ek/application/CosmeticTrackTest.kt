@@ -18,6 +18,13 @@ class CosmeticTrackTest {
         assertFalse(ProgressionPolicy().enabled)
     }
 
+    @Test fun messagesAreSeparateChoicesNotAdditionalClaims() {
+        assertTrue(CosmeticTrack.describes("koth_contender")!!.effects.contains("Standard Breaker"))
+        assertEquals("Kill message: Beneath the Ice",CosmeticTrack.describes("koth_veteran")!!.extra)
+        assertEquals(3,CosmeticTrack.bundles.size)
+        assertNull(CosmeticTrack.describes("koth_sovereign_crown"))
+    }
+
     @Test fun accuratelyLabelsOneArenaAndPreservesAlreadyEarnedBundles() {
         val rules=CosmeticTrack.optIn(ProgressionPolicy()).releaseChallenges
         assertTrue(CosmeticTrack.availability(rules[0],1,true,false).startsWith("Win"))
