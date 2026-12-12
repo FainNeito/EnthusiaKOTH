@@ -1,6 +1,7 @@
 package net.badgersmc.ek.di
 
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
+import net.badgersmc.ek.infrastructure.i18n.nextBlitzVenue
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.registerKothTags
 import com.zaxxer.hikari.HikariConfig
@@ -130,6 +131,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         configLoader.reload()
         _config = configLoader.load()
         _arenas = configLoader.loadArenas()
+        preparePioneer(statsRepository)
         progressionSettings.reload()
         progressionClaims.clearReadiness()
         registerArenaIdentities()
@@ -197,7 +199,17 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
                 plugin.logger.severe(error.stackTraceToString())
             }
         },
-    ).also { it.init() }
+    ).also { it.init(); preparePioneer(it) }
+
+    private fun preparePioneer(stats: SqlStatsRepository) {
+        val weekly = config().schedule.weekly ?: return
+        if (weekly.pioneerMode == null) return
+        runCatching { stats.blitzPioneer.arm(weekly.blitzFrom, clock.instant()) }
+            .onSuccess { armed ->
+                if (!armed) plugin.logger.severe("Blitz Pioneer not armed before launch or cutoff changed; no title until reviewed")
+            }.onFailure { plugin.logger.severe("Blitz Pioneer unavailable; review the stats ledger: ${it.message}") }
+    }
+
     val fireworkService = FireworkCelebrationService(plugin)
     val discordWebhook = DiscordWebhookService(
         plugin,
@@ -328,7 +340,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         val next = scheduleService.blitzRounds(round).getOrNull(round.round)
         val message = if (round.isLast || next == null) langService.arenaMsg("blitz.final_round", "arena" to arena, "rounds" to round.rounds.toString())
         else langService.arenaMsg("blitz.round", "arena" to arena, "round" to round.round.toString(), "rounds" to round.rounds.toString(),
-            "next" to (arenas()[next.arenaId]?.name ?: next.arenaId).arenaComponent(),
+            "next" to nextBlitzVenue(next.arenaId, arenas()[next.arenaId], config()),
             "time" to formatSeconds(java.time.Duration.between(clock.instant(), next.instant).seconds.coerceAtLeast(0)))
         Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
     }
@@ -389,11 +401,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         arenas = { arenas() },
         stateStore = operationalState,
         clock = clock,
-        warningSink = { arenaId, minutes ->
+        exactWarningSink = { arenaId, seconds ->
             val warning = langService.arenaMsg(
                 "koth.warning_starts_in",
                 "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
-                "when" to ScheduleService.startsIn(minutes),
+                "when" to ScheduleService.startsInSeconds(seconds),
             )
             Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(warning) }
             // Like the start and winner announcements, the warning also shows in the console log.

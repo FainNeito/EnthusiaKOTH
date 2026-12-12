@@ -3,6 +3,7 @@ package net.badgersmc.ek.infrastructure.bukkit
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.serverFirstLine
+import net.badgersmc.ek.infrastructure.i18n.pioneerLine
 import net.badgersmc.ek.infrastructure.lumaguilds.winnerName
 import net.badgersmc.ek.application.CancellationReason
 import net.badgersmc.ek.application.FlareService
@@ -565,6 +566,7 @@ class KothCommand(
     /** The next weekend blitz: when it opens and which arena each round is in. */
     private fun blitz(sender: CommandSender) {
         val cfg = cfgLoader()
+        pioneerLineFor(null)?.let { sender.sendMessage(it) }
         val rounds = scheduleService.nextBlitz()
         if (!cfg.schedule.enabled || !cfg.schedule.blitz.enabled || rounds.isEmpty()) {
             sender.sendMessage(lang.msg("command.blitz.none"))
@@ -574,6 +576,11 @@ class KothCommand(
         val now = java.time.Instant.now()
         val first = rounds.first().instant.atZone(zone)
         sender.sendMessage(lang.msg("command.blitz.header"))
+        cfg.schedule.weekly?.pioneerMode?.takeIf { stats.blitzPioneer.title == null }?.let { mode ->
+            val kind = if (mode == TeamMode.GUILD) "Guild" else "Solo"
+            sender.sendMessage(MenuStyle.hint("Blitz Pioneer  |  $kind: every round must be ranked."))
+            sender.sendMessage(MenuStyle.text("Most rounds won. Ties go to the latest round win among tied leaders."))
+        }
         sender.sendMessage(lang.msg("command.blitz.summary",
             "day" to first.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH),
             "time" to first.format(DateTimeFormatter.ofPattern("HH:mm")), "zone" to zone.id,
@@ -598,6 +605,7 @@ class KothCommand(
             name = ::formatStatUser,
             head = ::leaderboardHead,
             first = ::lifetimeFirst,
+            pioneer = ::pioneerLineFor,
             art = {
                 when (plugin.config.getString("leaderboards.dialog-art", "auto")?.lowercase()) {
                     "on", "true" -> true
@@ -624,6 +632,14 @@ class KothCommand(
         return Component.`object`(head.build())
     }
 
+    private fun pioneerLineFor(side: LeaderboardSide?): Component? {
+        val award = stats.blitzPioneer.title ?: return null
+        val winner = award.champion.winner
+        if (side != null && side.prefix != winner.mode.name.lowercase()) return null
+        val current = runCatching { guilds.winnerName(winner) }.getOrNull()
+        return award.pioneerLine(current, cfgLoader().timezone)
+    }
+
     private fun lifetimeFirst(side: LeaderboardSide): Component? {
         val mode = if (side == LeaderboardSide.GUILDS) TeamMode.GUILD else TeamMode.SOLO
         val first = stats.serverFirst(mode) ?: return null
@@ -647,6 +663,7 @@ class KothCommand(
         sender.sendMessage(lang.msg("command.top.header"))
         sender.sendMessage(lang.msg("staff.standings", "value" to period))
         if (period == "lifetime") LeaderboardSide.entries.mapNotNull(::lifetimeFirst).forEach { sender.sendMessage(it) }
+        if (period == "lifetime") pioneerLineFor(null)?.let { sender.sendMessage(it) }
         wins.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).drop((selected - 1) * 10).take(10)
             .forEachIndexed { offset, entry ->
                 sender.sendMessage(
@@ -665,7 +682,8 @@ class KothCommand(
         val arena = cfgLoader().arenas[id] ?: run { sender.sendMessage(lang.msg("staff.error.arena")); return }
         sender.sendMessage(lang.arenaMsg("staff.info", "value" to net.badgersmc.ek.domain.ArenaName.resolve(id!!, arena.displayName).arenaComponent().append(Component.text(" (ID: $id) | ${arena.family} | enabled=${arena.enabled} | ${arena.world} ${arena.center.x}, ${arena.center.y}, ${arena.center.z}"))))
         sender.sendMessage(lang.msg("staff.info", "value" to "duration=${arena.durationSeconds}s | capture=${arena.captureSeconds}s | leave=${arena.leaveBehavior} | inventory=${arena.keepInventory} | XP=${arena.keepExperience} | allies-help=${arena.alliesHelp}"))
-        sender.sendMessage(lang.msg("staff.info", "value" to "region=${arena.worldGuardRegion ?: "native"} | radius=${arena.radius} | shape=${arena.captureShape} | schedule=${arena.schedule} | ${cfgLoader().timezone.id}"))
+        val shape = if (arena.captureFootprint != null) "custom footprint" else arena.captureShape
+        sender.sendMessage(lang.msg("staff.info", "value" to "region=${arena.worldGuardRegion ?: "native"} | radius=${arena.radius} | shape=$shape | schedule=${arena.schedule} | ${cfgLoader().timezone.id}"))
         sender.sendMessage(lang.msg("staff.info", "value" to "money=${cfgLoader().rewards[arena.rewardFamily ?: arena.family]} | fixed=${arena.rewards} | chance=${arena.chancedRewards}"))
         sender.sendMessage(lang.msg("staff.info", "value" to "rules=${cfgLoader().rules.rules[arena.family]} | event=${kothService.eventForArena(id!!)?.state ?: "idle"}"))
     }

@@ -27,7 +27,7 @@ data class BlitzRound(
                 .format(round.startTime.hour, round.startTime.minute)
 
         fun parse(occurrenceId: String?): BlitzRound? {
-            val match = PATTERN.matchEntire(occurrenceId ?: return null) ?: return null
+            val match = PATTERN.matchEntire(occurrenceId?.removePrefix("weekly:") ?: return null) ?: return null
             val (date, index, hour, minute, round, rounds, arena) = match.destructured
             return runCatching {
                 BlitzRound(LocalDate.parse(date), index.toInt(), LocalTime.of(hour.toInt(), minute.toInt()), round.toInt(), rounds.toInt(), arena)

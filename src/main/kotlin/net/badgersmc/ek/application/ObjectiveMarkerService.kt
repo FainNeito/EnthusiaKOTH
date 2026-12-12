@@ -150,6 +150,17 @@ class ObjectiveMarkerService {
             val y = zone.objectiveY + 0.35
             val centerX = zone.centerX
             val centerZ = zone.centerZ
+            if (zone.footprint != null) {
+                val horizontal = zone.footprint.outline.filter { (_, z) -> z == centerZ }.map { it.first }
+                val vertical = zone.footprint.outline.filter { (x, _) -> x == centerX }.map { it.second }
+                return listOf(
+                    ObjectiveMarkerPoint(horizontal.min(), y, centerZ),
+                    ObjectiveMarkerPoint(horizontal.max(), y, centerZ),
+                    ObjectiveMarkerPoint(centerX, y, vertical.min()),
+                    ObjectiveMarkerPoint(centerX, y, vertical.max()),
+                    ObjectiveMarkerPoint(centerX, y, centerZ),
+                )
+            }
             if (zone.shape == CaptureShape.CIRCLE) return listOf(
                 ObjectiveMarkerPoint(centerX - zone.halfWidth, y, centerZ),
                 ObjectiveMarkerPoint(centerX + zone.halfWidth, y, centerZ),

@@ -1,20 +1,25 @@
 package net.badgersmc.ek.infrastructure.persistence
 
 import net.badgersmc.ek.application.RewardProtectionConfig
-import net.badgersmc.ek.application.RewardProtectionStore
+import net.badgersmc.ek.application.DetailedRewardProtectionStore
+import net.badgersmc.ek.application.ReservationOutcome
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 
-class SqlRewardProtectionStore(private val dataSource: DataSource) : RewardProtectionStore {
+class SqlRewardProtectionStore(private val dataSource: DataSource) : DetailedRewardProtectionStore {
     fun init() = dataSource.connection.use { c -> c.createStatement().use { s ->
         s.execute("CREATE TABLE IF NOT EXISTS koth_reward_audit(event_id TEXT PRIMARY KEY, arena TEXT NOT NULL, at INTEGER NOT NULL, accepted INTEGER NOT NULL, detail TEXT NOT NULL)")
         s.execute("CREATE TABLE IF NOT EXISTS koth_reward_opponents(event_id TEXT NOT NULL, winner TEXT NOT NULL, opponent TEXT NOT NULL, PRIMARY KEY(event_id,winner,opponent))")
         s.execute("CREATE INDEX IF NOT EXISTS koth_reward_pair ON koth_reward_opponents(winner,opponent)")
     } }
 
-    @Synchronized override fun reserve(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
-        now: Instant, config: RewardProtectionConfig, detail: String): Boolean {
+    override fun reserve(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
+        now: Instant, config: RewardProtectionConfig, detail: String): Boolean =
+        reserveOutcome(eventId, arena, winner, opponents, now, config, detail) == ReservationOutcome.ACCEPTED
+
+    @Synchronized override fun reserveOutcome(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
+        now: Instant, config: RewardProtectionConfig, detail: String): ReservationOutcome {
         require(winner.isNotEmpty() && (opponents.isNotEmpty() || !config.requireOpposition))
         return dataSource.connection.use { c ->
             c.autoCommit = false
@@ -24,7 +29,7 @@ class SqlRewardProtectionStore(private val dataSource: DataSource) : RewardProte
                     s.setString(1, eventId.toString()); s.setString(2, arena); s.setLong(3, now.toEpochMilli())
                     s.setInt(4, 0); s.setString(5, detail.take(16000)); s.executeUpdate() == 1
                 }
-                if (!inserted) { c.rollback(); return@use false }
+                if (!inserted) { c.rollback(); return@use ReservationOutcome.DUPLICATE }
                 val limited = config.maximumRepeatedWins > 0 && winner.any { w -> opponents.any { o ->
                     c.prepareStatement("SELECT COUNT(DISTINCT a.event_id) FROM koth_reward_audit a JOIN koth_reward_opponents p ON p.event_id=a.event_id WHERE a.accepted=1 AND p.winner=? AND p.opponent=? AND a.at>=? AND a.at<=?").use { s ->
                         s.setString(1, w); s.setString(2, o)
@@ -47,7 +52,8 @@ class SqlRewardProtectionStore(private val dataSource: DataSource) : RewardProte
                         s.setString(1,eventId.toString()); s.executeUpdate()
                     }
                 }
-                c.commit(); !limited
+                c.commit()
+                if (limited) ReservationOutcome.REPEATED_OPPONENT else ReservationOutcome.ACCEPTED
             } catch (error: Exception) { runCatching { c.rollback() }; throw error }
         }
     }

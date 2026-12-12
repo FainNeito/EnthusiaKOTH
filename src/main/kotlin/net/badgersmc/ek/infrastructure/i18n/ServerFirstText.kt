@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.i18n
 
 import net.badgersmc.ek.domain.ServerFirst
+import net.badgersmc.ek.application.BlitzPioneer
 import net.badgersmc.ek.domain.TeamMode
 import net.badgersmc.ek.infrastructure.bukkit.MenuStyle
 import net.badgersmc.ek.infrastructure.bukkit.TextWidth
@@ -19,6 +20,23 @@ internal fun ServerFirst.serverFirstAnnouncement(arena: String): Component {
 }
 
 internal fun ServerFirst.serverFirstLine(current: String?, zone: ZoneId): Component {
+    val slot = if (winner.mode == TeamMode.GUILD) "guild" else "solo"
+    return honorLine(current, title, "First $slot KOTH win on the server", wonAt.atZone(zone).toLocalDate().toString())
+}
+
+internal fun BlitzPioneer.pioneerAnnouncement(): Component {
+    val decision = if (tieBroken) " | latest win among tied leaders" else ""
+    return MenuStyle.hint("BLITZ PIONEER  |  ").append(MenuStyle.text(champion.displayName(null)))
+        .append(MenuStyle.text(" wins the first fully ranked Blitz series!  $wins/$rounds rounds$decision"))
+}
+
+internal fun BlitzPioneer.pioneerLine(current: String?, zone: ZoneId): Component {
+    val decision = if (tieBroken) " (latest tied leader win)" else ""
+    return champion.honorLine(current, "Blitz Pioneer", "First full Blitz series | $wins/$rounds rounds$decision",
+        completedAt.atZone(zone).toLocalDate().toString())
+}
+
+private fun ServerFirst.honorLine(current: String?, title: String, description: String, date: String): Component {
     val full = displayName(current)
     val label = title + "  |  "
     val limit = 232 - TextWidth.of(label)
@@ -31,7 +49,6 @@ internal fun ServerFirst.serverFirstLine(current: String?, zone: ZoneId): Compon
         }
         name = clipped.toString() + "..."
     }
-    val slot = if (winner.mode == TeamMode.GUILD) "guild" else "solo"
-    val detail = "First $slot KOTH win on the server\n$full  |  " + wonAt.atZone(zone).toLocalDate()
+    val detail = "$description\n$full  |  $date"
     return MenuStyle.hint(label).append(MenuStyle.text(name)).hoverEvent(HoverEvent.showText(MenuStyle.text(detail)))
 }

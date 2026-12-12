@@ -20,7 +20,7 @@ internal class ConquestOvertime private constructor(
 
         fun open(event: KothEvent, now: Instant): ConquestOvertime? {
             if (!event.overtimeEnabled || event.overtime != null || event.isPrivateTest ||
-                !event.arena.family.equals("conquest", true) || now < event.endsAt) return null
+                (event.resolution == null && !event.arena.family.equals("conquest", true)) || now < event.endsAt) return null
             val deadline = event.endsAt.plusSeconds(WINDOW_SECONDS)
             // A server stall cannot mint a fresh window, or announce a hold that cannot finish.
             if (now.plusSeconds(HOLD_SECONDS.toLong()) > deadline) return null

@@ -1,6 +1,7 @@
 package net.badgersmc.ek.config
 
 import net.badgersmc.ek.domain.LockState
+import net.badgersmc.ek.domain.CaptureFootprint
 import net.badgersmc.ek.infrastructure.restriction.RuleSet
 import java.time.ZoneId
 
@@ -29,6 +30,7 @@ data class EnthusiaKothConfig(
     val arenaBuild: ArenaBuildConfig = ArenaBuildConfig(),
     val serverFirstsEnabled: Boolean = false,
     val conquestOvertime: Boolean = false,
+    val matchResolution: Boolean = false,
 )
 
 /** Arenas that build themselves from their base form when a KOTH starts (see /ekoth build). */
@@ -93,7 +95,14 @@ data class FairnessConfig(
 )
 
 data class ManualStartConfig(val enabled: Boolean = true, val basicCost: Double = 0.0, val advancedCost: Double = 0.0, val delaySeconds: Int = 0)
-data class ScheduleConfig(val enabled: Boolean = false, val zone: ZoneId = ZoneId.of("America/New_York"), val preStartWarningSeconds: Int = 300, val times: List<String> = listOf("00:00", "08:00", "16:00"), val blitz: BlitzConfig = BlitzConfig())
+data class ScheduleConfig(
+    val enabled: Boolean = false,
+    val zone: ZoneId = ZoneId.of("America/New_York"),
+    val preStartWarningSeconds: Int = 300,
+    val times: List<String> = listOf("00:00", "08:00", "16:00"),
+    val blitz: BlitzConfig = BlitzConfig(),
+    val weekly: WeeklySchedule? = null,
+)
 
 /**
  * A blitz chains short KOTH rounds back to back, each in a different arena, starting at fixed times on chosen days.
@@ -145,7 +154,13 @@ data class ArenaConfig(
     val keepExperience: Boolean = true,
     val rewardFamily: String? = null,
     val displayName: String? = null,
-)
+    val captureFootprint: List<*>? = null,
+) {
+    /** A configured but invalid footprint must never turn into a circle or a square. */
+    internal fun fixedFootprint(): CaptureFootprint? =
+        if (captureFootprint == null || family.equals("moving", true)) null
+        else CaptureFootprint.parse(captureFootprint, center.x, center.z, radius)
+}
 
 data class PositionConfig(val x: Double = 0.0, val y: Double = 80.0, val z: Double = 0.0)
 data class ProtectedRegionConfig(val corner1: PositionConfig = PositionConfig(-32.0, -64.0, -32.0), val corner2: PositionConfig = PositionConfig(32.0, 320.0, 32.0))

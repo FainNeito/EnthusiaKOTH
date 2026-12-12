@@ -23,6 +23,7 @@ class SqlStatsRepository(
     private val timedWins = ConcurrentHashMap<UUID, TimedWin>()
 
     private val firsts = ConcurrentHashMap<TeamMode, ServerFirst>()
+    internal val blitzPioneer = BlitzPioneerLedger(dataSource)
 
     fun serverFirst(mode: TeamMode): ServerFirst? = firsts[mode]
 
@@ -125,6 +126,9 @@ class SqlStatsRepository(
         } ?: LegacyMigrationOutcome.NotNeeded
         legacyStatsFile?.takeIf(File::isFile)?.let(::ensureLegacyPlaceholderBaselines)
         loadCaches()
+        runCatching { blitzPioneer.init() }.onFailure {
+            logger("Unable to load Blitz Pioneer; recognition needs reconciliation", it)
+        }
         val failure = migrationOutcome as? LegacyMigrationOutcome.Failed
         if (failure != null) installFallback(failure.fallbackRecords)
     }

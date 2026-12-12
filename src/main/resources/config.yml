@@ -1,5 +1,11 @@
 config-version: 8
 
+# All public families. Preserves outright wins; ties get one 90s overtime, then an
+# objective decision. Blitz judges in its fixed slot. No arbitrary or unearned awards.
+# This supersedes conquest-overtime when enabled. Both switches freeze on activation.
+match-resolution:
+  enabled: false
+
 # Public Conquest only, excluding fixed-length Blitz rounds. Frozen when a match activates.
 # Tied leaders (or any eligible side at 0-0) have 90s to hold alone for 10 consecutive seconds.
 # No winner or payout on timeout. Normal participation and reward protection still apply.
@@ -129,6 +135,18 @@ schedule:
     - "00:00"
     - "08:00"
     - "16:00"
+  # Optional exclusive calendar. When enabled, these local times supersede schedule.times,
+  # all per-arena schedules and blitz.start-times. See docs/weekly-rotation.md before opting in.
+  weekly:
+    enabled: false
+    normal-from: ""
+    blitz-from: ""
+    times: []
+    normal-arenas: []
+    allow-moving: false
+    # OFF keeps per-round selection. SOLO or GUILD fixes the whole series to that mode
+    # and opts into one launch-scoped Blitz Pioneer. Review docs/blitz-pioneer.md first.
+    blitz-pioneer-mode: "OFF"
   # Blitz: short KOTH rounds back to back, each in the next arena of the rotation.
   # Rounds start at fixed slots (start + round x (round-seconds + break-seconds)), so a round
   # that is captured early still waits for its slot. Only the first round gets the pre-start warning.
