@@ -46,7 +46,7 @@ internal object WeeklyCalendar {
                         val info = BlitzRound(date, index, time, round + 1, rounds, id)
                         PREFIX + BlitzRound.id(info, instant.toEpochMilli())
                     } else PREFIX + instant.toEpochMilli()
-                    val team = scheduledMode(id, arena.family, arena.ignoreFactions, date,
+                    val team = weekly.pioneerMode?.takeIf { series } ?: scheduledMode(id, arena.family, arena.ignoreFactions, date,
                         if (series) round else index, if (series) "blitz:$time" else time.toString())
                     add(ScheduledOccurrence(key, id, instant, team))
                 }

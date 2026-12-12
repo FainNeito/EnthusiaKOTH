@@ -144,6 +144,9 @@ schedule:
     times: []
     normal-arenas: []
     allow-moving: false
+    # OFF keeps per-round selection. SOLO or GUILD fixes the whole series to that mode
+    # and opts into one launch-scoped Blitz Pioneer. Review docs/blitz-pioneer.md first.
+    blitz-pioneer-mode: "OFF"
   # Blitz: short KOTH rounds back to back, each in the next arena of the rotation.
   # Rounds start at fixed slots (start + round x (round-seconds + break-seconds)), so a round
   # that is captured early still waits for its slot. Only the first round gets the pre-start warning.

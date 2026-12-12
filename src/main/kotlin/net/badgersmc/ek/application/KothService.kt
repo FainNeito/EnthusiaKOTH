@@ -4,6 +4,7 @@ import net.badgersmc.ek.infrastructure.i18n.OvertimeMessages
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.serverFirstAnnouncement
+import net.badgersmc.ek.infrastructure.i18n.pioneerAnnouncement
 import net.badgersmc.ek.infrastructure.lumaguilds.winnerName
 import net.badgersmc.ek.domain.ServerFirst
 import net.badgersmc.ek.config.EnthusiaKothConfig
@@ -107,6 +108,7 @@ class KothService(
     private val lostSoundLimiter = CaptureSoundLimiter()
     private val captureSoundGeneration = mutableMapOf<UUID, Long>()
     private val protectedMatches = mutableMapOf<UUID, ProtectedMatch>()
+    private val pioneerRounds = mutableMapOf<UUID, OfficialBlitzRound>()
     /** Why reward protection turned a completed capture into no winner, so players are told instead of guessing. */
     private val withheldReasons = mutableMapOf<UUID, String>()
     private val recipientBudgets = mutableMapOf<UUID, Int>()
@@ -441,6 +443,20 @@ class KothService(
         check(checkRewardedStart(event.arena, event.source)) { "Rewarded queued start readiness changed" }
         event.state = EventState.ACTIVE
         initializeMatch(event, cfg)
+        if (!recovered && cfg.schedule.weekly?.pioneerMode != null && event.occurrenceId?.startsWith("weekly:blitz:") == true) {
+            runActivationStep(event, "Blitz Pioneer registration") {
+                if (stats.blitzPioneer.title == null) {
+                    val state = queueStore as? ScheduleStateStore
+                    val claim = state?.claimStatus("start:${event.occurrenceId}")
+                    val round = OfficialBlitzRound.from(cfg, event, claim)
+                    if (round != null && state?.officialStart(round.slot) == true &&
+                        event.resolution != null && protectedMatches[event.id] != null &&
+                        stats.blitzPioneer.open(round)) {
+                        pioneerRounds[event.id] = round
+                    } else logger("Blitz Pioneer not registered for ${event.id}; check calendar, claim and unfinished rounds", null)
+                }
+            }
+        }
         lifecycle(event, net.badgersmc.ek.api.KothLifecycle.STARTED)
         if (events[event.id] !== event || event.state != EventState.ACTIVE) return
         discordLastUpdates.remove(event.id)
@@ -878,19 +894,27 @@ class KothService(
                 }
                 runCompletionStep(event, "capture victory sound") { playCaptureSound(event, CaptureCue.WIN) }
                 if (!event.isPrivateTest) {
+                    // If stats fail, keep its durable LIVE row unresolved. Never infer another series was first.
+                    val official = pioneerRounds.remove(event.id)
                     runCompletionStep(event, "statistics update") {
                         val wonAt = clock.instant()
                         // Use the final, accepted winner (including overtime), not regulation scores or challenge eligibility.
-                        val first = if (cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null)
+                        val firstAvailable = cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null
+                        val result = if (firstAvailable || official != null)
                             ServerFirst.candidate(event, winner, wonAt) {
                                 if (ledger != null && winner.mode == TeamMode.SOLO) ledger.soloName(winner.id)
                                 else guilds.winnerName(winner)
                             }
                         else null
-                        if (first == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
-                        else if (stats.recordCandidate(first)) {
+                        if (!firstAvailable || result == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
+                        else if (stats.recordCandidate(result)) {
                             runCompletionStep(event, "server-first announcement") {
-                                sendEventMessage(event, first.serverFirstAnnouncement(event.arena.name))
+                                sendEventMessage(event, result.serverFirstAnnouncement(event.arena.name))
+                            }
+                        }
+                        if (official != null && result != null) runCompletionStep(event, "Blitz Pioneer settlement") {
+                            stats.blitzPioneer.finish(official, result)?.let { award ->
+                                sendEventMessage(event, award.pioneerAnnouncement())
                             }
                         }
                     }
@@ -948,6 +972,10 @@ class KothService(
     }
 
     private fun cleanupEvent(event: KothEvent) {
+        // Only cancellations / withheld outcomes remain here. A credited result never becomes VOID.
+        if (pioneerRounds.remove(event.id) != null) runCompletionStep(event, "Blitz Pioneer cancellation") {
+            check(stats.blitzPioneer.cancel(event.id)) { "Blitz round ${event.id} needs reconciliation" }
+        }
         withheldReasons.remove(event.id)
         captureSoundLimiter.remove(event.id)
         lostSoundLimiter.remove(event.id)

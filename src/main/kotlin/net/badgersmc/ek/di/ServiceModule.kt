@@ -131,6 +131,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         configLoader.reload()
         _config = configLoader.load()
         _arenas = configLoader.loadArenas()
+        preparePioneer(statsRepository)
         progressionSettings.reload()
         progressionClaims.clearReadiness()
         registerArenaIdentities()
@@ -198,7 +199,17 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
                 plugin.logger.severe(error.stackTraceToString())
             }
         },
-    ).also { it.init() }
+    ).also { it.init(); preparePioneer(it) }
+
+    private fun preparePioneer(stats: SqlStatsRepository) {
+        val weekly = config().schedule.weekly ?: return
+        if (weekly.pioneerMode == null) return
+        runCatching { stats.blitzPioneer.arm(weekly.blitzFrom, clock.instant()) }
+            .onSuccess { armed ->
+                if (!armed) plugin.logger.severe("Blitz Pioneer not armed before launch or cutoff changed; no title until reviewed")
+            }.onFailure { plugin.logger.severe("Blitz Pioneer unavailable; review the stats ledger: ${it.message}") }
+    }
+
     val fireworkService = FireworkCelebrationService(plugin)
     val discordWebhook = DiscordWebhookService(
         plugin,

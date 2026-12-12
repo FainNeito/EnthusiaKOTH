@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import net.badgersmc.ek.config.WeeklySchedule
+import net.badgersmc.ek.domain.TeamMode
 import org.bukkit.configuration.file.FileConfiguration
 import java.time.DayOfWeek
 import java.time.Instant
@@ -73,5 +74,26 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
         val end = times.getOrNull(index + 1)?.toSecondOfDay() ?: 86400
         require(time.toSecondOfDay() + span <= end) { "Blitz would overlap another slot or local midnight" }
     }
-    return profile
+    val key = "$section.blitz-pioneer-mode"
+    if (!config.contains(key)) return profile
+    val setting = requireNotNull(config.getString(key)) { "$key must be OFF, SOLO or GUILD" }.trim().uppercase()
+    if (setting == "OFF") return profile
+    val mode = TeamMode.valueOf(setting)
+    require(config.getBoolean("match-resolution.enabled") && config.getBoolean("reward-protection.enabled") &&
+        config.getBoolean("reward-protection.require-opposition", true) &&
+        config.getInt("reward-protection.minimum-opposition-seconds", 30) > 0) {
+        "Blitz Pioneer requires objective resolution and verified opposition"
+    }
+    require(config.getInt("schedule.blitz.rounds", 4) in 2..48) {
+        "Blitz Pioneer requires at least two rounds"
+    }
+    for (id in rotation) {
+        val a = arenas.getValue(id)
+        require(a.family.lowercase() in setOf("capture", "conquest", "score", "moving") &&
+            !(mode == TeamMode.SOLO && a.family.equals("conquest", true)) &&
+            !(mode == TeamMode.GUILD && a.ignoreFactions)) {
+            "Blitz venue '$id' cannot support the configured $mode series"
+        }
+    }
+    return profile.copy(pioneerMode = mode)
 }

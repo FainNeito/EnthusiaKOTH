@@ -32,6 +32,9 @@ private fun Map<String, StoredScheduleClaim>.hasPriorStart(at: Instant, arena: S
     any { (key, claim) -> (key.startsWith("start:arena:") || key.startsWith("start:legacy:")) &&
         claim.occurrence == at && claim.arenaId == arena && claim.teamMode == mode }
 
+private fun Map<String, StoredScheduleClaim>.matchesOfficialStart(item: net.badgersmc.ek.application.ScheduledOccurrence) =
+    get("start:${item.id}") == StoredScheduleClaim(item.instant, ScheduleClaimStatus.COMMITTED, item.arenaId, item.teamMode)
+
 interface ScheduleStateStore {
     fun lastEvaluation(): Instant?
     fun setLastEvaluation(value: Instant)
@@ -42,6 +45,8 @@ interface ScheduleStateStore {
         teamMode: TeamMode? = null,
     ): Boolean
     fun claimStatus(key: String): ScheduleClaimStatus?
+    /** A legacy key without full immutable metadata is not sufficient evidence for a new series award. */
+    fun officialStart(item: net.badgersmc.ek.application.ScheduledOccurrence): Boolean = false
     fun pendingClaims(prefix: String = ""): Map<String, PendingScheduleClaim>
     /** Older regular claims keep their identity across opt-in, even after their queue row has compacted. */
     fun priorRegularStart(instant: Instant, arenaId: String, teamMode: TeamMode): Boolean = false
@@ -76,6 +81,8 @@ class InMemoryScheduleStateStore : ScheduleStateStore {
         claims.hasPriorStart(instant, arenaId, teamMode)
 
     @Synchronized override fun claimStatus(key: String): ScheduleClaimStatus? = claims[key]?.status
+    @Synchronized override fun officialStart(item: net.badgersmc.ek.application.ScheduledOccurrence) =
+        claims.matchesOfficialStart(item)
 
     @Synchronized override fun pendingClaims(prefix: String): Map<String, PendingScheduleClaim> = claims
         .filter { (key, claim) -> key.startsWith(prefix) && claim.status == ScheduleClaimStatus.PENDING }
@@ -207,6 +214,11 @@ class FileOperationalStateStore(
     @Synchronized override fun claimStatus(key: String): ScheduleClaimStatus? {
         ensureScheduleLoaded()
         return claims[key]?.status
+    }
+
+    @Synchronized override fun officialStart(item: net.badgersmc.ek.application.ScheduledOccurrence): Boolean {
+        ensureScheduleLoaded()
+        return claims.matchesOfficialStart(item)
     }
 
     @Synchronized override fun pendingClaims(prefix: String): Map<String, PendingScheduleClaim> {

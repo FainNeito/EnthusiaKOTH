@@ -69,4 +69,29 @@ class WeeklyScheduleLoaderTest {
             assertThrows(IllegalArgumentException::class.java, { ScheduleConfigLoader.load(input, eastern) },key)
         }
     }
+
+    @Test fun pioneerModeRequiresVerifiedProtectionAndACompatibleRoster() {
+        val cfg = profile().apply {
+            set("schedule.weekly.blitz-pioneer-mode","GUILD")
+            set("schedule.blitz.arenas",listOf("plain"))
+        }
+        fun load() = ScheduleConfigLoader.load(cfg,eastern).weekly?.pioneerMode?.name
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("reward-protection.enabled",true)
+        cfg.set("match-resolution.enabled",true)
+        assertEquals("GUILD",load())
+        cfg.set("schedule.blitz.rounds",1)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.blitz.rounds",4)
+        cfg.set("arenas.plain.ignore-factions",true)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.weekly.blitz-pioneer-mode","SOLO")
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.blitz.arenas",listOf("fast"))
+        assertEquals("SOLO",load())
+        cfg.set("reward-protection.require-opposition",false)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.weekly.blitz-pioneer-mode","OFF")
+        assertNull(load())
+    }
 }

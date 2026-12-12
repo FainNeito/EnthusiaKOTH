@@ -388,6 +388,97 @@ class ConquestOvertimeIntegrationTest {
 
     private fun terminal() = history.single { it.lifecycle == KothLifecycle.COMPLETED || it.lifecycle == KothLifecycle.CANCELLED }
 
+    private fun officialFixture(mode: TeamMode): Pair<ScheduleService,SqlStatsRepository> {
+        // Score's existing action-bar looks up an OfflinePlayer even for online controllers.
+        all.keys.forEach { player ->
+            val id = player.uniqueId
+            every { Bukkit.getOfflinePlayer(id) } returns player
+        }
+        val launch = Instant.parse("2026-12-18T18:00:00Z")
+        val family = if (mode == TeamMode.GUILD) "conquest" else "score"
+        val venue = arena.copy(family = family)
+        cfg = cfg.copy(matchResolution = true, serverFirstsEnabled = true,
+            rewardProtection = RewardProtectionConfig(enabled = true, minimumOppositionSeconds = 1),
+            schedule = ScheduleConfig(enabled = true, weekly = WeeklySchedule(launch.minusSeconds(86400),launch,
+                listOf(LocalTime.of(13,0)),listOf("koth2"),pioneerMode = mode),
+                blitz = BlitzConfig(enabled = true,days = setOf(DayOfWeek.FRIDAY),arenas = listOf("koth2"))),
+            arenas = mapOf("koth2" to ArenaConfig(family = family)))
+        val ds = SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("official.db") }
+        val results = SqlStatsRepository(ds).also { it.init() }
+        assertTrue(results.blitzPioneer.arm(launch,now))
+        val operational = FileOperationalStateStore(folder.resolve("schedule.dat"),folder.resolve("queue.dat"),
+            logger = { msg, err -> errors += "$msg: $err" })
+        service = KothService(
+            cfgLoader = { cfg }, stats = results, economy = mockk(relaxed = true), guilds = guilds,
+            displayService = mockk(relaxed = true), objectiveMarkerService = mockk(relaxed = true),
+            fireworkService = mockk(relaxed = true), discordWebhook = webhook,
+            zoneBorderService = mockk(relaxed = true), lang = lang, arenaResolver = { venue },
+            queueStore = operational, clock = clock, logger = { msg,err -> if (err != null) errors += "$msg: $err" },
+            legacyRewards = SqlLegacyRewardJournal(ds).also { it.init() },
+            protectionStore = SqlRewardProtectionStore(ds).also { it.init() }, lifecycleSink = history::add,
+            notificationsEnabled = { it !in muted },
+        )
+        now = launch
+        return ScheduleService({ cfg },service,{ mapOf("koth2" to venue) },operational,clock,
+            { _,_ -> },{ errors += it }) to results
+    }
+
+    private fun officialRound(calendar: ScheduleService, ordinal: Int, player: Player?, opponent: Player?) {
+        now = cfg.schedule.weekly!!.blitzFrom.plusSeconds((ordinal - 1) * cfg.schedule.blitz.slotSeconds)
+        calendar.tick()
+        event = checkNotNull(service.activeEvent)
+        assertEquals(ordinal, BlitzRound.parse(event.occurrenceId)?.round)
+        if (opponent != null) sample(-3,opponent)
+        if (player != null) { sample(-2,player); sample(-1,player) }
+        sample(0)
+        assertNull(service.activeEvent)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(TeamMode::class)
+    fun `Blitz Pioneer only follows a complete protected series not its first or last winner`(mode: TeamMode) {
+        val (calendar,results) = officialFixture(mode)
+        muted = setOf(cole)
+        val order = listOf(alice,bob,bob,cole)
+        order.forEachIndexed { index,player ->
+            officialRound(calendar,index+1,player,if (player == bob) alice else bob)
+            if (index < 3) assertNull(results.blitzPioneer.title)
+        }
+        assertEquals(4,results.allWins().values.sum())
+        val winner = if (mode == TeamMode.GUILD) b else TeamId(mode,bob.uniqueId)
+        val opener = if (mode == TeamMode.GUILD) a else TeamId(mode,alice.uniqueId)
+        assertEquals(opener,results.serverFirst(mode)?.winner)
+        assertEquals(winner,results.blitzPioneer.title?.champion?.winner)
+        assertEquals(2,results.blitzPioneer.title?.wins)
+        assertEquals(4,history.count { it.lifecycle == KothLifecycle.COMPLETED && it.snapshot.winner != null })
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("BLITZ PIONEER") }) }
+        verify(exactly = 0) { cole.sendMessage(match<Component> { plain.serialize(it).contains("BLITZ PIONEER") }) }
+        if (mode == TeamMode.GUILD) verify(exactly = 4) { guilds.depositToVault(any(),1000.0,any()) }
+    }
+
+    @Test fun `empty unopposed and stopped rounds cannot be promoted by the final win`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        officialRound(calendar,1,null,null)
+        officialRound(calendar,2,alice,null)
+        now = cfg.schedule.weekly!!.blitzFrom.plusSeconds(2 * cfg.schedule.blitz.slotSeconds)
+        calendar.tick()
+        assertTrue(service.forceEnd(announce = false))
+        officialRound(calendar,4,bob,alice)
+        assertNull(results.blitzPioneer.title)
+        assertEquals(1,results.allWins().values.sum())
+        verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
+    }
+
+    @Test fun `ordinary repeat opponent limit still disqualifies the series without deleting legitimate wins`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        for (n in 1..3) officialRound(calendar,n,alice,bob)
+        officialRound(calendar,4,bob,alice)
+        assertNull(results.blitzPioneer.title)
+        assertEquals(3,results.allWins().values.sum())
+        assertEquals(1,history.count { it.snapshot.reason == "UNRANKED:REPEATED_OPPONENT" })
+        verify(exactly = 3) { guilds.depositToVault(any(),1000.0,any()) }
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "score", "moving", "conquest"])
     fun `all public families adjudicate a still contested zero on confirmed entry order once`(family: String) {
