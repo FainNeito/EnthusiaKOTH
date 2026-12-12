@@ -1,5 +1,11 @@
 config-version: 8
 
+# All public families. Preserves outright wins; ties get one 90s overtime, then an
+# objective decision. Blitz judges in its fixed slot. No arbitrary or unearned awards.
+# This supersedes conquest-overtime when enabled. Both switches freeze on activation.
+match-resolution:
+  enabled: false
+
 # Public Conquest only, excluding fixed-length Blitz rounds. Frozen when a match activates.
 # Tied leaders (or any eligible side at 0-0) have 90s to hold alone for 10 consecutive seconds.
 # No winner or payout on timeout. Normal participation and reward protection still apply.

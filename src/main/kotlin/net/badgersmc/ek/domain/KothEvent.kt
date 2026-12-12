@@ -38,6 +38,7 @@ data class KothEvent(
     @Volatile var liveAnnounced: Boolean = false
     /** Regulation endsAt never moves. Active views include a single bounded tiebreak if one opens. */
     internal var overtimeEnabled: Boolean = false
+    internal var resolution: MatchResolution? = null
     @Volatile internal var overtime: ConquestOvertime? = null
     val effectiveEndsAt: Instant get() = overtime?.deadline ?: endsAt
     val scores: MutableMap<TeamId, Double> = ConcurrentHashMap()

@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.i18n
 
 import net.badgersmc.ek.domain.ConquestOvertime
+import net.badgersmc.ek.domain.FinishReason
 import net.badgersmc.nexus.i18n.LangService
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.minimessage.MiniMessage
@@ -33,8 +34,27 @@ internal class OvertimeMessages(private val lang: LangService) {
         Title.Times.times(Duration.ofMillis(150), Duration.ofMillis(2200), Duration.ofMillis(650)),
     )
 
-    fun opening(arena: String, openRace: Boolean, seconds: Long) =
-        line(if (openRace) "open" else "tied", "koth_name" to arena.arenaComponent(), "seconds" to Component.text(seconds.toString()))
+    fun opening(arena: String, openRace: Boolean, seconds: Long, judged: Boolean = false): Component {
+        val message = line(if (openRace) "open" else "tied", "koth_name" to arena.arenaComponent(),
+            "seconds" to Component.text(seconds.toString()))
+        return if (judged) message.append(line("explain")) else message
+    }
+
+    fun judged(arena: String, winner: String, reason: FinishReason) =
+        line("decision", "koth_name" to arena.arenaComponent(), "captured" to Component.text(winner),
+            "basis" to line("by_" + reason.name.lowercase()))
+
+    fun unranked(arena: String, winner: String, reason: String) = line(when (reason) {
+        "INSUFFICIENT_OPPOSITION" -> "unopposed"
+        "REPEATED_OPPONENT" -> "repeat"
+        else -> "unranked"
+    }, "koth_name" to arena.arenaComponent(), "captured" to Component.text(winner))
+
+    fun cancelled(arena: String, reason: FinishReason) = line(when (reason) {
+        FinishReason.NO_PLAY -> "unused"
+        FinishReason.INDISTINGUISHABLE -> "inseparable"
+        else -> "interrupted"
+    }, "koth_name" to arena.arenaComponent())
 
     fun action(overtime: ConquestOvertime, remaining: Long, contested: Boolean, capper: String?): Component {
         val time = "%02d:%02d".format(Locale.ROOT, remaining / 60, remaining % 60)

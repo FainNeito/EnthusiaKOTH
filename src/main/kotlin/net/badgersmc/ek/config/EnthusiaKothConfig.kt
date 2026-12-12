@@ -29,6 +29,7 @@ data class EnthusiaKothConfig(
     val arenaBuild: ArenaBuildConfig = ArenaBuildConfig(),
     val serverFirstsEnabled: Boolean = false,
     val conquestOvertime: Boolean = false,
+    val matchResolution: Boolean = false,
 )
 
 /** Arenas that build themselves from their base form when a KOTH starts (see /ekoth build). */

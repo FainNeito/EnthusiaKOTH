@@ -29,6 +29,7 @@ class ConquestOvertimeIntegrationTest {
     private val c = TeamId(TeamMode.GUILD, UUID.randomUUID())
     private val guilds = mockk<LumaGuildsAdapter>(relaxed = true)
     private val stats = mockk<SqlStatsRepository>(relaxed = true)
+    private val webhook = mockk<net.badgersmc.ek.infrastructure.discord.DiscordWebhookService>(relaxed = true)
     private val store = mockk<RewardProtectionStore>(relaxed = true)
     private val lang = mockk<LangService>(relaxed = true)
     private val plain = PlainTextComponentSerializer.plainText()
@@ -96,15 +97,15 @@ class ConquestOvertimeIntegrationTest {
     }
 
     private fun start(settings: KothArena = arena, teamMode: TeamMode = TeamMode.GUILD, sink: MatchProgressionSink? = null,
-                      blitz: Boolean = false) {
+                      blitz: Boolean = false, audit: RewardProtectionStore = store, receipt: PaymentReceipt? = null) {
         val journal = SqlLegacyRewardJournal(SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("payout.db") }).also { it.init() }
         service = KothService(
             cfgLoader = { cfg }, stats = stats, economy = mockk(relaxed = true), guilds = guilds,
             displayService = mockk(relaxed = true), objectiveMarkerService = mockk(relaxed = true),
-            fireworkService = mockk(relaxed = true), discordWebhook = mockk(relaxed = true),
+            fireworkService = mockk(relaxed = true), discordWebhook = webhook,
             zoneBorderService = mockk(relaxed = true), lang = lang, arenaResolver = { settings },
             queueStore = InMemoryEventQueueStore(), clock = clock, logger = { message, err -> if (err != null) errors += "$message: $err" },
-            legacyRewards = journal, protectionStore = store, lifecycleSink = history::add,
+            legacyRewards = journal, protectionStore = audit, lifecycleSink = history::add,
             notificationsEnabled = { it !in muted }, captureAudience = { _, p -> p in region },
             scheduleSound = { ticks, play -> sounds += ticks to play }, progressionSink = sink,
             progressionPolicy = { ProgressionPolicy(enabled = sink != null, minimumScoringSeconds = 1) },
@@ -112,7 +113,7 @@ class ConquestOvertimeIntegrationTest {
         if (blitz) {
             assertTrue(service.queueStart(settings, EventKind.SCHEDULED, now, teamMode, "blitz:2026-12-12:0:1500:r1of3:koth2:0"))
             service.processQueue()
-        } else assertTrue(service.startEvent(settings, teamMode = teamMode))
+        } else assertTrue(service.startEvent(settings, teamMode = teamMode, paymentReceipt = receipt))
         event = checkNotNull(service.activeEvent)
     }
 
@@ -379,5 +380,247 @@ class ConquestOvertimeIntegrationTest {
         assertEquals(a.id, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.id)
         assertEquals(0L, event.scoringParticipation.playerSeconds(a, cole.uniqueId))
         verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()) }
+    }
+
+    private fun earnedFinish() {
+        cfg = cfg.copy(matchResolution = true, conquestOvertime = false, serverFirstsEnabled = true)
+    }
+
+    private fun terminal() = history.single { it.lifecycle == KothLifecycle.COMPLETED || it.lifecycle == KothLifecycle.CANCELLED }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "score", "moving", "conquest"])
+    fun `all public families adjudicate a still contested zero on confirmed entry order once`(family: String) {
+        earnedFinish()
+        every { Bukkit.getWorld("world") } returns world
+        start(arena.copy(family = family, movingSquareSize = 2.0, keepInventory = true, rewardFamily = "conquest"))
+        sample(-3)
+        val outside = Location(world, 20.0, 75.0, 0.0)
+        val inside = Location(world, 0.0, 75.0, 0.0)
+        // Bob joins first, while the online-player iterator lists Alice first.
+        service.objectiveCrossing(bob.uniqueId, outside, inside)
+        service.objectiveCrossing(alice.uniqueId, outside, inside)
+        sample(-2, alice, bob)
+        sample(-1, alice, bob)
+        sample(0, alice, bob)
+        assertNotNull(event.overtime)
+        sample(1, alice, bob)
+        sample(89, alice, bob)
+        sample(90, alice, bob)
+        sample(91, alice)
+        assertNull(service.activeEvent)
+        val result = terminal().snapshot
+        assertEquals(b.id, result.winner?.id)
+        assertEquals("FIRST_ENTRY", result.reason)
+        assertTrue(result.scores.isEmpty())
+        assertTrue(event.scoringParticipation.snapshot().isEmpty())
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("wins WinterFell on first confirmed entry.") }) }
+        verify(exactly = 0) { webhook.sendNoWinner(any(), any()) }
+    }
+
+    @Test fun `judging a contested positive tie trusts the earliest objective action not login order`() {
+        earnedFinish()
+        start()
+        sample(-4, bob)
+        sample(-3)
+        sample(-2, alice)
+        sample(-1)
+        sample(0, alice, bob)
+        sample(1, alice, bob)
+        sample(89, alice, bob)
+        now = event.endsAt.plusMillis(90068)
+        point = setOf(cole) // late entrants do not change the verdict
+        service.tick()
+        assertEquals("FIRST_CONTROL", terminal().snapshot.reason)
+        assertEquals(b.id, terminal().snapshot.winner?.id)
+        assertEquals(mapOf(a.id to 4.0, b.id to 4.0), terminal().snapshot.scores.mapKeys { it.key.id })
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+    }
+
+    @Test fun `fixed-slot Blitz decides at regulation from earned play, never opens overtime`() {
+        earnedFinish()
+        start(blitz = true)
+        tie()
+        sample(0, alice, bob)
+        assertNull(event.overtime)
+        assertNull(service.activeEvent)
+        assertEquals(b.id, terminal().snapshot.winner?.id)
+        assertEquals("PRESENCE", terminal().snapshot.reason)
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+    }
+
+    @Test fun `earlier Capture RESET control survives only in the judge ledger`() {
+        earnedFinish()
+        start(arena.copy(family = "capture", rewardFamily = "conquest"))
+        sample(-3, alice)
+        sample(-2, alice)
+        sample(-1)
+        assertTrue(event.scores.isEmpty())
+        sample(0, alice, bob)
+        sample(1, alice, bob)
+        sample(90, bob, alice)
+        assertEquals(a.id, terminal().snapshot.winner?.id)
+        assertEquals("CONTROL", terminal().snapshot.reason)
+        assertTrue(terminal().snapshot.scores.isEmpty())
+        verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()) }
+    }
+
+    @Test fun `scoreless solo tiebreak uses confirmed entry without an offline identity lookup`() {
+        earnedFinish()
+        start(teamMode = TeamMode.SOLO)
+        sample(-1)
+        val from = Location(world, 20.0, 75.0, 0.0)
+        val to = Location(world, 0.0, 75.0, 0.0)
+        service.objectiveCrossing(bob.uniqueId, from, to)
+        service.objectiveCrossing(alice.uniqueId, from, to)
+        sample(0, alice, bob)
+        sample(1, alice, bob)
+        online = listOf(alice)
+        sample(90)
+        assertEquals(bob.uniqueId, terminal().snapshot.winner?.id)
+        assertTrue(terminal().snapshot.scores.isEmpty())
+        verify(exactly = 0) { Bukkit.getOfflinePlayer(any<UUID>()); guilds.depositToVault(any(), any(), any()) }
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("Bob wins WinterFell") }) }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = [true, false])
+    fun `no eligible play and truly simultaneous evidence cancel instead of a manufactured completed match`(contested: Boolean) {
+        earnedFinish()
+        start()
+        val players = if (contested) arrayOf(alice, bob) else emptyArray()
+        sample(0, *players)
+        sample(1, *players)
+        sample(90, *players)
+        assertEquals(KothLifecycle.CANCELLED, terminal().lifecycle)
+        assertEquals(if (contested) "INDISTINGUISHABLE" else "NO_PLAY", terminal().snapshot.reason)
+        assertNull(terminal().snapshot.winner)
+        assertNull(service.activeEvent)
+        verify(exactly = 1) { webhook.sendCancelled(event.id, any(), any()) }
+        verify(exactly = 0) { stats.recordCandidate(any()); webhook.sendNoWinner(any(), any()); webhook.sendCapture(any(), any(), any(), any()) }
+        noPayout()
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = [true, false])
+    fun `unranked result names the victor only in presentation and never leaks a Guilds XP event`(opposition: Boolean) {
+        earnedFinish()
+        cfg = cfg.copy(rewardProtection = RewardProtectionConfig(enabled = true, requireOpposition = opposition),
+            fairness = FairnessConfig(minimumParticipatingTeams = if (opposition) 0 else 2))
+        val sink = mockk<MatchProgressionSink>(relaxed = true)
+        start(sink = sink)
+        sample(-1, alice)
+        sample(0, alice)
+        assertEquals(KothLifecycle.COMPLETED, terminal().lifecycle)
+        assertNull(terminal().snapshot.winner)
+        assertEquals(if (opposition) "UNRANKED:INSUFFICIENT_OPPOSITION" else "UNRANKED:INSUFFICIENT_SIDES",
+            terminal().snapshot.reason)
+        val rejection = if (opposition) "INSUFFICIENT_OPPOSITION" else "INSUFFICIENT_SIDES"
+        verify(exactly = 1) { store.reject(event.id, arena.id, any(), match { it.startsWith(rejection + ";") }) }
+        assertFalse(history.any { it.lifecycle == KothLifecycle.COMPLETED && !it.snapshot.privateTest &&
+            it.snapshot.winner?.mode == "GUILD" })
+        verify(exactly = 1) { sink.complete(match { it.winner == null && it.contributions.none { entry -> entry.eligible } }, any()) }
+        verify(exactly = 1) { webhook.sendUnranked(event.id, any(), "Enthusiast") }
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("Enthusiast wins WinterFell on the hill. Unranked:") }) }
+        verify(exactly = 0) { stats.recordCandidate(any()); webhook.sendCapture(any(), any(), any(), any()); webhook.sendNoWinner(any(), any()) }
+        noPayout()
+    }
+
+    @Test fun `failed protection reservation cancels without winner, legacy payout, XP event or server first`() {
+        earnedFinish()
+        cfg = cfg.copy(rewardProtection = RewardProtectionConfig(enabled = true, requireOpposition = false))
+        every { store.reserve(any(), any(), any(), any(), any(), any(), any()) } returns false
+        start()
+        sample(-1, alice)
+        sample(0)
+        assertEquals(KothLifecycle.CANCELLED, terminal().lifecycle)
+        assertEquals("INVALID_EVIDENCE", terminal().snapshot.reason)
+        assertNull(terminal().snapshot.winner)
+        verify(exactly = 0) { stats.recordCandidate(any()); webhook.sendUnranked(any(), any(), any()) }
+        noPayout()
+    }
+
+    @Test fun `confirmed repeat names the unranked winner but duplicate event cannot turn that into a credit`() {
+        earnedFinish()
+        val rules = RewardProtectionConfig(enabled = true, requireOpposition = true, minimumOppositionSeconds = 1,
+            maximumRepeatedWins = 1)
+        cfg = cfg.copy(rewardProtection = rules)
+        val audit = SqlRewardProtectionStore(SQLiteDataSource().apply {
+            url = "jdbc:sqlite:" + folder.resolve("history.db")
+        }).also { it.init() }
+        assertTrue(audit.reserve(UUID.randomUUID(), arena.id, setOf(a.storageKey()), setOf(b.storageKey()), now, rules, "fixture"))
+        start(audit = audit)
+        sample(-3, alice, bob)
+        sample(-2, alice)
+        sample(-1, alice)
+        sample(0)
+        assertEquals(KothLifecycle.COMPLETED, terminal().lifecycle)
+        assertEquals("UNRANKED:REPEATED_OPPONENT", terminal().snapshot.reason)
+        assertNull(terminal().snapshot.winner)
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("opponent limit reached") }) }
+        verify(exactly = 1) { webhook.sendUnranked(event.id, any(), "Enthusiast") }
+        verify(exactly = 0) { stats.recordCandidate(any()); webhook.sendCapture(any(), any(), any(), any()) }
+        assertEquals(ReservationOutcome.DUPLICATE, audit.reserveOutcome(event.id, arena.id,
+            setOf(a.storageKey()), setOf(b.storageKey()), now, rules, "retry"))
+        noPayout()
+    }
+
+    @Test fun `capture overtime cannot be controlled through a rival even if the base mode permits it`() {
+        earnedFinish()
+        start(arena.copy(family = "capture", contestWhenMultipleCappers = false, rewardFamily = "conquest"))
+        sample(0, alice)
+        sample(1, alice)
+        sample(2, alice, bob)
+        assertNull(event.currentController)
+        assertEquals(0, event.overtime?.heldSeconds)
+        verify(exactly = 1) { alice.sendActionBar(match<Component> { plain.serialize(it).contains("CONTESTED") }) }
+        for (second in 3L..13L) sample(second, bob)
+        assertEquals(b.id, terminal().snapshot.winner?.id)
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+    }
+
+    @Test fun `unplayed paid slot settles once without inventing a win or refund`() {
+        earnedFinish()
+        val journal = mockk<PaymentJournal>()
+        every { journal.update(any(), any()) } returns true
+        val receipt = PaymentReceipt(alice.uniqueId, 15.0, StartSource.PLAYER_COMMAND, journal = journal)
+        start(receipt = receipt)
+        sample(0)
+        sample(90)
+        sample(91, alice)
+        assertEquals(PaymentReceipt.State.SETTLED, receipt.state)
+        verify(exactly = 1) { journal.update(receipt.transactionId, PaymentJournalStatus.SETTLED) }
+        verify(exactly = 0) { journal.update(any(), PaymentJournalStatus.REFUNDING) }
+        assertEquals(KothLifecycle.CANCELLED, terminal().lifecycle)
+        noPayout()
+    }
+
+    @Test fun `staff cancellation aborts a favorable board and outstanding overtime callbacks cannot pay`() {
+        earnedFinish()
+        start()
+        tie()
+        sample(0, bob)
+        sample(1, bob)
+        assertTrue(service.forceEnd(announce = false))
+        sounds.forEach { it.second() }
+        sample(90, bob)
+        assertEquals(CancellationReason.ADMINISTRATIVE.name, terminal().snapshot.reason)
+        assertNull(terminal().snapshot.winner)
+        assertEquals(KothLifecycle.CANCELLED, terminal().lifecycle)
+        noPayout()
+    }
+
+    @Test fun `an interrupted clock cannot convert stale objective evidence into a winner`() {
+        earnedFinish()
+        start()
+        tie()
+        sample(0, alice)
+        sample(1, alice)
+        sample(200, alice)
+        assertEquals("INVALID_EVIDENCE", terminal().snapshot.reason)
+        assertNull(terminal().snapshot.winner)
+        assertEquals(KothLifecycle.CANCELLED, terminal().lifecycle)
+        noPayout()
     }
 }
