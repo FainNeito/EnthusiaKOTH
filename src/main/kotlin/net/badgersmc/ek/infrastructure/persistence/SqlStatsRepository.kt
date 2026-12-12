@@ -31,6 +31,12 @@ class SqlStatsRepository(
 
     fun serverFirst(mode: TeamMode): ServerFirst? = firsts[mode]
 
+    internal fun sealWinterFellOpening(
+        event: net.badgersmc.ek.domain.KothEvent, winner: net.badgersmc.ek.domain.TeamId, audited: Boolean,
+    ) = WinterFellOpeningProof.seal(dataSource, event, winner, audited)
+
+    internal fun winterFellOpeningProof(): Map<String, String>? = WinterFellOpeningProof.read(dataSource)
+
     /** Existing statistics-only callers cannot mint recognition or overwrite a first. */
     fun recordWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant) {
         writeWin(eventId, entityKey, arenaId, at, null)

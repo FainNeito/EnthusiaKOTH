@@ -69,6 +69,10 @@ class EnthusiaKothPlugin : JavaPlugin() {
         logger.info("EnthusiaKOTH enabled (v${pluginMeta.version})")
     }
 
+    /** Cross-plugin read only. Null means there is no verified opening receipt. */
+    fun winterFellOpeningProofV1(): Map<String, String>? =
+        if (isEnabled && ::services.isInitialized) services.statsRepository.winterFellOpeningProof() else null
+
     override fun onDisable() {
         if (::services.isInitialized) {
             services.kothService.shutdown()
