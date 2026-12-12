@@ -15,7 +15,9 @@ import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import org.bukkit.plugin.PluginManager
+import org.bukkit.plugin.ServicesManager
 import org.bukkit.plugin.java.JavaPlugin
+import org.enthusia.tags.TagService
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -48,6 +50,8 @@ class KothRewardsGuideTest {
             cards.forEachIndexed { index, card ->
                 val tier = index / 4
                 assertFalse(card.earned)
+                assertEquals(CosmeticTrack.bundles[tier].rule.tag, card.tagId)
+                assertEquals(listOf(null, 0, 1, 2)[index % 4], card.effectIndex)
                 val lore = card.lore.joinToString("\n")
                 if (index % 4 != 0) assertTrue(rows[tier][0] in lore)
                 assertTrue("Public KOTH wins" in lore && thresholds[tier] in lore && duration[tier] in lore)
@@ -105,6 +109,11 @@ class KothRewardsGuideTest {
             val plugins=mockk<PluginManager>(relaxed=true)
             every { Bukkit.getPluginManager() } returns plugins
             every { plugins.getPlugin("EnthusiaTags") } returns null
+            val services = mockk<ServicesManager>()
+            val cosmetics = mockk<TagService>()
+            every { Bukkit.getServicesManager() } returns services
+            every { services.load(TagService::class.java) } returns cosmetics
+            every { cosmetics.previewKothCosmetic(player, any(), any()) } returns true
             val plugin=mockk<JavaPlugin>(relaxed=true)
             every { plugin.isEnabled } returns true
             val held=slot<InventoryHolder>()
@@ -126,6 +135,13 @@ class KothRewardsGuideTest {
             fun last() = (titles.last() as TextComponent).content()
             assertTrue(ui.open(id,"home"))
             assertEquals("KOTH Rewards", last())
+            val cosmeticSlots = listOf(21, 23, 25, 30, 32, 34, 39, 41, 43)
+            cosmeticSlots.forEach(::click)
+            verifySequence {
+                for (bundle in CosmeticTrack.bundles) {
+                    for (effect in 0..2) cosmetics.previewKothCosmetic(player, bundle.rule.tag, effect)
+                }
+            }
             click(14)
             assertEquals("Your KOTH rewards", last())
             click(45)

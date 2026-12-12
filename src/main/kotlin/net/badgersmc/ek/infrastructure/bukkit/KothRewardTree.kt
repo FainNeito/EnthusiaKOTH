@@ -24,7 +24,7 @@ internal class KothRewardTree(
     private val rules = if (policy.enabled && !policy.cosmeticTrack) policy.releaseChallenges else emptyList()
     private val active = policy.enabled && policy.cosmeticTrack
     val collection = active || history
-    private val tiers = if (collection) CosmeticTrack.bundles else emptyList()
+    private val tiers = CosmeticTrack.bundles
     private val showStandard = firsts || honors.firstStandard != null
     private val showVictor = firsts || honors.firstVictor != null
     private val showPioneer = pioneer || honors.blitzPioneer != null
@@ -50,7 +50,7 @@ internal class KothRewardTree(
             val id = bundle.rule.id
             val rule = if (active) policy.releaseChallenges.single { it.id == id } else bundle.rule
             val info = if (active) bundleRequirements(policy, rule)
-                else listOf("Past KOTH collection.", "New unlocks paused.")
+                else listOf("New unlocks paused.")
             add(Node(milestone(id), null, bundle.title, info + listOf(
                 "Earn: tag + 3 cosmetics", bundle.finisher, bundle.secondary, bundle.message, "Claim: /koth claims",
             ), helmets.getValue(id), if (id == "veteran") "CHALLENGE" else "GOAL", index + 1f, y))

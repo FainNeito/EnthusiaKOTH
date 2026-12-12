@@ -53,9 +53,9 @@ Three distinct helmets mark the tiers. With both rows present there are
 need a progress meter. See [the source and scope matrix](cosmetic-track.md)
 for eligibility, limits and operators' opt-in checklist.
 
-The collection uses the existing opt-in switch. Do not enable progression on a
-manual opener to make cards appear. A previously earned collection remains
-visible as paused even when the track is later disabled. Unrelated custom
+The three milestone cards remain visible while the cosmetic track is off and
+show that unlocks are paused. The existing opt-in switch controls earning.
+Do not enable progression on a manual opener to make cards appear. Unrelated custom
 challenges keep their keys and progress. A colliding historical bundle gets an
 `archive/` display prefix; the claim ID never changes.
 
@@ -101,6 +101,14 @@ rejoin, restart and a zero-award case. With the cosmetic track enabled only
 on the fixture, compare all 60 earlier cards plus the original root with
 the archived pilot, then scroll down through both new rows. Keep screenshots
 of the original section and the new section on the same tab. With the
-track off and no history, only armed or existing honors should appear.
+track off and no history, verify that all three milestone cards appear with
+paused unlocks, alongside any armed or existing honors.
 Verify the Crown is absent and no sound is fired. Review the exact merged
 candidate against live and already staged artifacts before any rollout.
+
+The paused-track regression test failed on the merged baseline with an empty
+branch. The patched KOTH suite and shaded build passed. Focused checks then
+verified shared-scope YAML loading, Crown exclusion, and all nine reward-menu
+preview routes. The companion renderer passed 75 tests, including placement
+beneath the original spine. Client appearance and production activation have
+yet to be verified.

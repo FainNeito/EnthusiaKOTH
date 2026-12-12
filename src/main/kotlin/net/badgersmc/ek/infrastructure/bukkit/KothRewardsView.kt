@@ -4,6 +4,7 @@ import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
+import org.enthusia.tags.TagService
 
 /** Navigation only; ProgressionMenu enforces the viewer, permission and stale-click guards. */
 internal object KothRewardsView {
@@ -43,7 +44,20 @@ internal object KothRewardsView {
                 }
             }
             inv.setItem(card.slot, MenuStyle.item(card.material, MenuStyle.hint(card.name), lore, card.earned))
-            actions[card.slot] = { if (card.earned) page("claims") else rules() }
+            actions[card.slot] = {
+                val index = card.effectIndex
+                when {
+                    index != null -> {
+                        val shown = runCatching {
+                            Bukkit.getServicesManager().load(TagService::class.java)
+                                ?.previewKothCosmetic(player, card.tagId, index) == true
+                        }.getOrDefault(false)
+                        if (!shown) player.sendMessage(MenuStyle.text("Cosmetic preview is unavailable."))
+                    }
+                    card.earned -> page("claims")
+                    else -> rules()
+                }
+            }
         }
         fun tagsOwns(command: String, permission: String): Boolean {
             val tags = Bukkit.getPluginManager().getPlugin("EnthusiaTags") ?: return false

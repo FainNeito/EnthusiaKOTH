@@ -66,7 +66,10 @@ internal class KothRewardsGuide(
         add("Goals: /koth challenges   |   Redeem: /koth claims")
     }
 
-    data class Card(val slot: Int, val material: Material, val name: String, val lore: List<String>, val earned: Boolean)
+    data class Card(
+        val slot: Int, val material: Material, val name: String, val lore: List<String>, val earned: Boolean,
+        val tagId: String, val effectIndex: Int?,
+    )
 
     /** Each horizontal row contains a tag and exactly the three effects it unlocks. */
     fun cards(progress: Map<String, Int>, receipts: Map<String, Boolean>): List<Card> = buildList {
@@ -110,9 +113,14 @@ internal class KothRewardsGuide(
                     addAll(rules)
                     if (active && receipt == null) add("Progress: ${progress[id]?.coerceIn(0, 99) ?: 0}%")
                     add("Claim the tag: /koth claims")
-                    add(if (receipt != null) "Click to view your rewards" else "Click to view the rules")
+                    add(when {
+                        col > 0 -> "Click to preview"
+                        receipt != null -> "Click to view your rewards"
+                        else -> "Click to view the rules"
+                    })
                 }
-                add(Card(19 + row * 9 + col * 2, icons[col], name, lore, receipt != null))
+                add(Card(19 + row * 9 + col * 2, icons[col], name, lore, receipt != null,
+                    bundle.rule.tag, (col - 1).takeIf { col > 0 }))
             }
         }
     }
