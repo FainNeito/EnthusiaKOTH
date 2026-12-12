@@ -30,6 +30,12 @@ catalogue is EnthusiaTags.KothCollection; there is no ambient player trail.
 | Contender | Ember Sigil | Emberwake (death) | Standard Breaker (kill) |
 | Warzone Veteran | Black Banner | Last Light (death) | Beneath the Ice (kill) |
 
+The native Java view is 113 pixels tall. The four row origins are 0, 28, 56
+and 84 pixels; the final 26-pixel frame ends at 110. The three helmets mark
+tag tiers; every card has a distinct item icon. With the paired pilot, the
+three titles and nine delivered cosmetics have one criterion each, rather
+than a misleading 0/100. Only milestones need a progress meter.
+
 The collection uses the existing opt-in switch. Do not enable progression on a
 manual opener to make a tab appear. A previously earned collection remains
 visible as paused even when the track is later disabled. Unrelated custom

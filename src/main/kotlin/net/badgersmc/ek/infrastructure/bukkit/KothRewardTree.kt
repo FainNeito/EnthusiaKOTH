@@ -41,25 +41,27 @@ internal class KothRewardTree(
             column += 2.1f
         }
         if (showStandard) honor(STANDARD, "First Standard", Material.RED_BANNER,
-            "Score for the first guild to win", "a ranked KOTH. Winning contributors", "only, not the entire roster.")
+            "Score for the first guild", "to win a ranked KOTH.")
         if (showVictor) honor(VICTOR, "First Victor", Material.GOLDEN_SWORD,
-            "Be the first player on the server", "to win a ranked solo KOTH.")
+            "Be the first to win", "a ranked solo KOTH.")
         if (showPioneer) honor(PIONEER, "Blitz Pioneer", Material.CLOCK,
-            "Win the first full ranked Blitz series.", "For a guild, contribute to one of its", "winning rounds. One round isn't a series.")
+            "Win the first full", "ranked Blitz series.", "Guild credit requires", "scoring in a round", "your guild wins.")
 
-        var y = if (isEmpty()) 0f else 1.2f
+        // Vanilla uses 27px per grid unit and a 113px-high viewport. The 26px
+        // challenge frames need a margin above and below, even at GUI scale 2.
+        var y = if (isEmpty()) 0f else ROW_STEP
         for ((rule, title) in tiers) {
             val row = rows.getValue(rule.id)
             val parent = milestone(rule.id)
-            val info = if (active) requirements(rule) + "Claim the set in /koth claims."
-                else listOf("Previously earned KOTH set.", "New unlocks paused.", "View your rewards in /koth claims.")
+            val info = if (active) requirements(rule) + "Claim via /koth claims."
+                else listOf("Past KOTH collection.", "New unlocks paused.", "Check /koth claims.")
             add(Node(parent, null, title, info, row.icon, if (rule.id == "veteran") "CHALLENGE" else "GOAL", 1.4f, y))
             row.effects.forEachIndexed { index, effect ->
                 add(Node("cosmetics/${effect.id}", parent, effect.title,
-                    listOf(effect.type, "Unlock by claiming $title.", "No separate claim required."),
+                    listOf(effect.type, "$title set.", "One claim unlocks all."),
                     effect.icon, "TASK", 2.8f + index * 1.4f, y))
             }
-            y += 1.08f
+            y += ROW_STEP
         }
         // Preserve custom challenges and their saved keys. The unreleased Crown is not
         // in releaseChallenges and neither tag claims nor queue acks are issuance proof.
@@ -68,7 +70,7 @@ internal class KothRewardTree(
                 rule.id.replace('_', ' '), requirements(rule) +
                     if (rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH",
                 if (rule.id.endsWith("crown")) Material.NETHERITE_HELMET else Material.NETHERITE_SWORD,
-                if (rule.exclusive) "CHALLENGE" else "GOAL", (1 + index % 5) * 1.4f, y + (index / 5) * 1.08f))
+                if (rule.exclusive) "CHALLENGE" else "GOAL", (1 + index % 5) * 1.4f, y + (index / 5) * ROW_STEP))
         }
     }
 
@@ -90,29 +92,37 @@ internal class KothRewardTree(
     private fun complete(value: Boolean) = if (value) 1000 else 0
 
     private fun requirements(rule: ChallengeRule) = listOf(
-        "Protected wins: ${rule.wins} | Opposing sides: ${rule.opponents}",
+        "Protected wins: ${rule.wins}",
+        "Opposing sides: ${rule.opponents}",
         "Arenas: ${rule.arenas} | UTC days: ${rule.days}",
-        "Scoring time: ${rule.seconds}s",
+        "Scoring time: ${duration(rule.seconds)}",
     )
 
+    private fun duration(seconds: Long) = when {
+        seconds > 0 && seconds % 3600L == 0L -> "${seconds / 3600}h"
+        seconds > 0 && seconds % 60L == 0L -> "${seconds / 60}m"
+        else -> "${seconds}s"
+    }
+
     private companion object {
+        const val ROW_STEP = 1.04f
         const val STANDARD = "honors/first_standard"
         const val VICTOR = "honors/first_victor"
         const val PIONEER = "honors/blitz_pioneer"
 
         // IDs match EnthusiaTags.KothCollection. The parent KOTH_TAG is the one receipt.
         val rows = mapOf(
-            "first_ascent" to Row(Material.BLUE_ICE, listOf(
+            "first_ascent" to Row(Material.IRON_HELMET, listOf(
                 Effect("koth_rimefall", "Rimefall", "Kill animation", Material.SNOWBALL),
                 Effect("koth_summit_call", "Summit Call", "Join message", Material.GOAT_HORN),
-                Effect("koth_frostline_farewell", "Frostline Farewell", "Leave message", Material.PACKED_ICE),
+                Effect("koth_frostline_farewell", "Frostline Farewell", "Leave message", Material.FEATHER),
             )),
-            "contender" to Row(Material.ORANGE_BANNER, listOf(
+            "contender" to Row(Material.GOLDEN_HELMET, listOf(
                 Effect("koth_ember_sigil", "Ember Sigil", "Kill animation", Material.FIRE_CHARGE),
                 Effect("koth_emberwake", "Emberwake", "Death effect", Material.CAMPFIRE),
                 Effect("koth_standard_breaker", "Standard Breaker", "Kill message", Material.ORANGE_BANNER),
             )),
-            "veteran" to Row(Material.BLACK_BANNER, listOf(
+            "veteran" to Row(Material.NETHERITE_HELMET, listOf(
                 Effect("koth_black_banner", "Black Banner", "Kill animation", Material.BLACK_BANNER),
                 Effect("koth_last_light", "Last Light", "Death effect", Material.GLOW_BERRIES),
                 Effect("koth_beneath_the_ice", "Beneath the Ice", "Kill message", Material.PACKED_ICE),

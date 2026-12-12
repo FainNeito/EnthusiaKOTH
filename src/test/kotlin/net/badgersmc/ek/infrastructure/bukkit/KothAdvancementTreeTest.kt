@@ -46,6 +46,17 @@ class KothAdvancementTreeTest {
         assertEquals(setOf("honors/first_victor"), theirs.filterValues { it == 1000 }.keys)
     }
 
+    @Test fun standardViewportKeepsBothOuterFramesAndAllTooltipLinesIntact() {
+        val cards = KothRewardTree(track, true, true, honors, false).nodes
+        val rows = cards.map { (it.y * 27f).toInt() }.distinct()
+        assertEquals(listOf(0, 28, 56, 84), rows)
+        assertTrue(rows.last() + 26 <= 110, "reserve three pixels of the 113px viewport")
+        assertEquals(cards.size, cards.map { it.icon }.distinct().size)
+        assertTrue(cards.all { node -> node.description.all { it.length <= 25 } })
+        assertEquals(listOf("Scoring time: 2m", "Scoring time: 30m", "Scoring time: 3h"),
+            cards.flatMap { it.description }.filter { it.startsWith("Scoring time:") })
+    }
+
     @Test fun earnedAndClaimedAreSeparateAndMissingProofDoesNotComplete() {
         val tree = KothRewardTree(track, false, false, KothHonors(), false)
         val progress = mapOf("first_ascent" to 100, "contender" to 37, "veteran" to 11)
