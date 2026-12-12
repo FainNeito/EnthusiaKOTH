@@ -165,7 +165,7 @@ class ProgressionController(
                 }
                 val progress=store.progress(player.uniqueId)
                 add(MenuEntry(Material.EXPERIENCE_BOTTLE,Component.text("Challenge progress",MenuStyle.GOLD),
-                    (progress?.map { line(MenuStyle.label(it.key),"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
+                    (progress?.map { line(LegacyCrownClaimPolicy.displayName(it.key) { MenuStyle.label(it.key) },"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
             }
             "history" -> store.history(100).forEach { m ->
                 add(MenuEntry(if(m.winner==null) Material.GRAY_DYE else Material.LIME_DYE,
@@ -198,7 +198,7 @@ class ProgressionController(
                     val percent=progress?.get(rule.id)
                     val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
-                        Component.text(bundle?.title ?: MenuStyle.label(rule.id),MenuStyle.GOLD),listOfNotNull(
+                        Component.text(LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: MenuStyle.label(rule.id) },MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),

@@ -2,6 +2,7 @@ package net.badgersmc.ek.infrastructure.bukkit
 
 import io.github.badgersmc.advancements.pilot.ProjectionService
 import net.badgersmc.ek.application.CosmeticTrack
+import net.badgersmc.ek.application.LegacyCrownClaimPolicy
 import net.badgersmc.ek.infrastructure.persistence.SqlProgressionStore
 import org.bukkit.Bukkit
 import org.bukkit.Material
@@ -21,7 +22,7 @@ class KothAdvancementProjection(private val plugin:JavaPlugin,private val settin
             val nodes=rules.mapIndexed { index,rule ->
                 val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                 ProjectionService.Node(rule.id,if(index==0) null else rules.first().id,
-                bundle?.title ?: rule.id.replace('_',' '),listOfNotNull("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
+                LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: rule.id.replace('_',' ') },listOfNotNull("${rule.wins} protected wins; ${rule.opponents} independent opposing sides",
                     "${rule.arenas} arenas; ${rule.days} UTC days; ${rule.seconds} scoring seconds",
                     bundle?.effects ?: if(rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH",
                     bundle?.extra),
