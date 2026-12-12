@@ -15,6 +15,18 @@ class ArenaSetupServiceTest {
         override fun write(id: String, arena: ArenaConfig, expectedRevision: String) { writes++; arenas[id] = arena; revision = "next" }
     }
     private val service = ArenaSetupService(store, { busy }, { it == "world" }, { _, name -> name == "koth" })
+
+    @Test fun `setup rejects a radius that would invalidate a fixed floor before saving`() {
+        val rows = listOf(".#.", "###", ".#.")
+        arenas["hill"] = ArenaConfig(center = center, captureFootprint = rows)
+        val draft = service.begin("hill", "world", center)
+        draft.arena = draft.arena.copy(radius = 1.0)
+        assertEquals(SetupIssue.GEOMETRY, assertThrows(SetupException::class.java) { service.save(draft) }.issue)
+        assertEquals(0, writes)
+        draft.arena = draft.arena.copy(radius = 3.0)
+        service.save(draft)
+        assertEquals(rows, arenas.getValue("hill").captureFootprint)
+    }
     private fun draft() = service.begin("hill", "world", center, "capture").also {
         service.selectBoundary(it, "world", PositionConfig(0.0, 65.0, 0.0), PositionConfig(25.0, 95.0, 25.0))
     }

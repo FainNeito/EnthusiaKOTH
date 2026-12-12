@@ -1,7 +1,9 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import net.badgersmc.ek.application.CosmeticTrack
 import net.badgersmc.ek.application.PlayerEconomy
 import net.badgersmc.ek.application.ProgressionClaim
+import net.badgersmc.ek.application.LegacyCrownClaimPolicy
 import net.badgersmc.ek.infrastructure.persistence.SqlProgressionStore
 import net.enthusia.loreitems.api.v1.LoreItemsServiceV1
 import net.enthusia.loreitems.api.v1.LoreDeliveryStatus
@@ -19,14 +21,14 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     fun loreAvailable(): Boolean = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) != null }.getOrDefault(false)
     fun tagsAvailable(): Boolean = runCatching { Bukkit.getServicesManager().load(TagService::class.java) != null }.getOrDefault(false)
     fun definitionIssues(policy: net.badgersmc.ek.application.ProgressionPolicy): List<String> = buildList {
-        val definitions=(policy.challenges.map { it.loreDefinition }+policy.packages.map { it.loreDefinition }).filter(String::isNotBlank).distinct()
+        val definitions=(policy.releaseChallenges.map { it.loreDefinition }+policy.packages.map { it.loreDefinition }).filter(String::isNotBlank).distinct()
         val lore = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) }.getOrNull()
         addAll(definitionReadiness.issues(lore, definitions))
-        val tags=policy.challenges.map { it.tag }.filter(String::isNotBlank).distinct()
+        val tags=policy.releaseChallenges.map { it.tag }.filter(String::isNotBlank).distinct()
         if (tags.isNotEmpty()) {
             val provider=runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull()
             tags.forEach { id ->
-                val exists=runCatching {
+                val exists=if (policy.cosmeticTrack) completeBundle(provider, id) else runCatching {
                     val registry=provider?.javaClass?.getMethod("getRegistry")?.invoke(provider)
                     registry?.javaClass?.getMethod("get",String::class.java)?.invoke(registry,id)!=null
                 }.getOrDefault(false)
@@ -35,7 +37,8 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
         }
     }
     fun redeem(player: UUID, claimId: String): String {
-        val claim = store.claims(player).firstOrNull { it.id == claimId } ?: return "Claim unavailable."
+        val claim = store.playerClaims(player).firstOrNull { it.id == claimId } ?: return "Claim unavailable."
+        if (LegacyCrownClaimPolicy.isDeferredClaim(claim)) return "Claim unavailable."
         if (claim.status != "PENDING") return "Claim status: ${claim.status}."
         return when (claim.kind) {
             "MONEY" -> {
@@ -46,7 +49,7 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
                 } else "Payout uncertain or rejected; staff reconciliation required."
             }
             "LORE" -> queueLore(claim)
-            "TAG" -> queueTag(claim)
+            "TAG", CosmeticTrack.CLAIM_KIND -> queueTag(claim)
             "CHOICE" -> "Choose a package in /ekoth claims."
             else -> "Staff-managed claim."
         }
@@ -63,8 +66,16 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
         } catch (error: Throwable) { finish(c,false,"QUEUED",error.message ?: "Provider failure") }
         return "Delivery requested; queue acceptance is not physical delivery."
     }
+    // Older providers and custom same-name tags must leave these claims pending, not consume them.
+    private fun completeBundle(provider: TagService?, id: String): Boolean =
+        runCatching { provider?.kothBundleAvailable(id) == true }.getOrDefault(false)
+
     private fun queueTag(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull() ?: return "Tags unavailable; claim retained."
+        if (c.kind == CosmeticTrack.CLAIM_KIND &&
+            (CosmeticTrack.describes(c) == null || !completeBundle(service,c.value))) {
+            return "KOTH collection unavailable; claim retained."
+        }
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."
         try {
             service.grantTagPersisted(c.player,c.value).orTimeout(10,TimeUnit.SECONDS).whenComplete { accepted,error ->

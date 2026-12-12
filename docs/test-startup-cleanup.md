@@ -1,9 +1,11 @@
-# TEST startup ordering
+# Optional Tags ordering
 
-STARTUP-003: When KOTH, Tags and Advancements load, KOTH SHALL retain its optional Tags integration and AFTER ordering for Advancements without requiring Tags to enable before KOTH.
+KOTH must not impose a Tags → Advancements → KOTH → Tags startup cycle. The original TEST patch assumed an older Advancements order. Keep #36's current **Advancements before KOTH** relationship. Only the optional Tags edge uses [load: OMIT](https://docs.papermc.io/paper/dev/getting-started/paper-plugins/). Do not rely on Tags enabling first. Optional class access stays on; Guilds, WorldGuard and PlaceholderAPI remain required.
 
-Evidence: TEST reports `KOTH -> Tags -> Advancements -> KOTH`. The Tags integration is checked on menu invocation (`getPlugin("EnthusiaTags")?.isEnabled`) and runs the rewards command; it does not require Tags during KOTH enable. Paper permits `load: OMIT` while retaining `join-classpath`: https://docs.papermc.io/paper/dev/getting-started/paper-plugins/. Current main 385a8b44a389e53c2c51bd55a9ea84d4fe406864 was fetched in an isolated worktree and combined with the existing TEST shared-menu development head c94094fe9d0f6759dcb2b5e141ce8902168d0f0a. The merge had no conflicts; TEST-only menus remain present.
+The menu checks the enabled Tags plugin when opening a rewards page and before dispatching its optional links. The payout path checks the actual service at use time. Missing or incompatible services must retain a claim, not grant it or consume it. The seven-button home, staff-start checks and the current reward confirmation are retained.
 
-Infrastructure metadata task: behavior engine changes do not apply. A metadata regression plus full suite and TEST startup establish the relevant proof. No project-local EARS/state helpers exist; this manual requirement/task/evidence record covers SPEAR. Source PR, clean artifact/hash, rollback, download-back verification and successful TEST startup are refine gates. No production activation or new GUI behavior is authorized by this task.
+## Verification
 
-Local proof: the metadata regression failed before the edit under the canonical Gradle 8.10.2 wrapper. Full check/shadowJar passed: 356 cases, zero failures/errors, two optional companion skips. The separate actual provider contracts passed 24 cases with no skips; the changing TEST LoreItems provider is rechecked in the operational receipt.
+- StartupDependencyMetadataTest checks the Tags edge, class access, Guilds requirement and corrected Advancements order.
+- Check the actual packaged descriptors with the matching Tags and Advancements builds. On an isolated server, verify no dependency cycle, all three plugins enabled and KOTH’s real provider available. From an ordinary client check the KOTH home, the claims page and the Tags/Rewards links. Repeat without Tags: the optional controls must disappear and the command must still work.
+- No changes to command permissions, grants, stored data or deployment settings.
