@@ -376,3 +376,6 @@ leaderboards:
   season-start: ""
   # Enthusia-Pack leaderboard art in the /ekoth leaderboard dialog: auto (when Nexo is installed), on or off.
   dialog-art: auto
+  # Arm before the first real match, after checking the server's history. Never backfills prior wins.
+  # Recognition only: the first guild and solo winners are pinned to their respective lifetime boards.
+  server-firsts: false

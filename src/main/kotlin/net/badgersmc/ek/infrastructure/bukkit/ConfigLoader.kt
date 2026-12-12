@@ -37,6 +37,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             configVersion = configVersion,
             maxConcurrentEvents = integer(config, "events.max-concurrent", 1).coerceIn(1, 16),
             seasonStart = config.getString("leaderboards.season-start")?.takeIf { it.isNotBlank() },
+            serverFirstsEnabled = config.getBoolean("leaderboards.server-firsts", false),
             timezone = zone,
             manualStart = ManualStartConfigLoader.load(config),
             schedule = ScheduleConfigLoader.load(config, zone),

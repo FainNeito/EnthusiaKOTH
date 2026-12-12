@@ -27,6 +27,7 @@ data class EnthusiaKothConfig(
     val captureNotificationRegions: List<String> = listOf("spawn", "warzone", "market"),
     val captureSounds: CaptureSoundsConfig = CaptureSoundsConfig(),
     val arenaBuild: ArenaBuildConfig = ArenaBuildConfig(),
+    val serverFirstsEnabled: Boolean = false,
 )
 
 /** Arenas that build themselves from their base form when a KOTH starts (see /ekoth build). */

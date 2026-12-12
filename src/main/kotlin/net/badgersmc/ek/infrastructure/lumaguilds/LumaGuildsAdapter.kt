@@ -11,7 +11,7 @@ import java.util.*
 /**
  * Direct API adapter for LumaGuilds.
  * GuildLookup is registered in Bukkit's ServicesManager by LumaGuilds on enable.
- * No reflection — purely Bukkit ServiceManager + compile-time API.
+ * No reflection â€” purely Bukkit ServiceManager + compile-time API.
  *
  * All methods return Kotlin nullable types (not Java Optional) for idiomatic use.
  */
@@ -137,4 +137,10 @@ class LumaGuildsAdapter {
         val lk = lookup ?: return null
         return lk.getGuild(guildId)
     }
+}
+
+/** Do not substitute a guild tag or raw UUID when a name lookup fails. */
+internal fun LumaGuildsAdapter.winnerName(team: TeamId): String? = when (team.mode) {
+    TeamMode.GUILD -> getGuildSummary(team.id)?.takeIf { it.id == team.id }?.name
+    TeamMode.SOLO -> Bukkit.getPlayer(team.id)?.name ?: Bukkit.getOfflinePlayer(team.id).name
 }
