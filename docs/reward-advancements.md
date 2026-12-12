@@ -30,10 +30,10 @@ evidence capture, existing claims, or server-wide honors.
 The pilot keeps the original `lumaguilds_mastery:root` icon, stone background,
 title, and every existing key, parent and coordinate. The 3.0.43 catalogue
 ends at row 32.5. A single connected KOTH section extends the same spine at
-rows 34, 35.5, 37 and 38.5 with the same one-column spacing. First Standard,
-First Victor and Blitz Pioneer sit in an independent firsts row; then each
-collection row starts with a helmet milestone and leads to its three bundled
-cosmetics. Fewer enabled rows simply shorten that section.
+rows 34 and 35.5 with the same one-column spacing. First Standard, First
+Victor and Blitz Pioneer sit in an independent firsts row. The next row
+is only three helmet milestones, each naming its tag and three effects.
+Hidden rows collapse. There are no nine additional cosmetic requirements.
 
 The wire IDs use the isolated `lumaguilds_mastery:koth/` prefix. KOTH keeps
 its own logical `ekoth` keys, SQL evidence, owner and catalogue entries; this
@@ -48,9 +48,10 @@ cosmetic catalogue matches EnthusiaTags.KothCollection; no ambient trail.
 | Contender | Ember Sigil | Emberwake (death) | Standard Breaker (kill) |
 | Warzone Veteran | Black Banner | Last Light (death) | Beneath the Ice (kill) |
 
-Three distinct helmets mark the tiers. All 15 cards have distinct icons. The
-three honors and nine delivered cosmetics use one criterion each, rather
-than a misleading 0/100. Only milestones need a progress meter.
+Three distinct helmets mark the tiers. With both rows present there are
+61 original nodes plus 6 new cards. Firsts use one criterion; only milestones
+need a progress meter. See [the source and scope matrix](cosmetic-track.md)
+for eligibility, limits and operators' opt-in checklist.
 
 The collection uses the existing opt-in switch. Do not enable progression on a
 manual opener to make cards appear. A previously earned collection remains
@@ -60,9 +61,10 @@ challenges keep their keys and progress. A colliding historical bundle gets an
 
 * **Milestones:** existing percentages, capped at 99 until the player's approved
   protected win has both its award and its exact typed `KOTH_TAG` claim.
-  An earned claim can still be pending. All three children wait for the same
-  provider-confirmed `GRANTED` receipt. An old `TAG` or a selected cosmetic
-  cannot unlock the bundle. Use the existing `/koth claims` to claim.
+  An earned claim can still be pending. Only delivery to the Tags provider
+  unlocks the three choices. An old `TAG` or a selected cosmetic cannot
+  complete the milestone. Use `/koth challenges` to check the active rules
+  and `/koth claims` to redeem. Check the grant in `/tags` and `/cosmetics`.
 * **First Standard:** the lifetime guild result plus personal scoring at the
   configured contributor threshold, committed on that winning event. Protection
   must verify a real opposing side, a stable roster and eligibility. Invalid
@@ -97,7 +99,7 @@ branch registration, independent guild and solo cards, an incomplete Blitz, a
 full series, pending/sending versus persisted delivery, two ordinary players,
 rejoin, restart and a zero-award case. With the cosmetic track enabled only
 on the fixture, compare all 60 earlier cards plus the original root with
-the archived pilot, then scroll down through the four new rows. Keep screenshots
+the archived pilot, then scroll down through both new rows. Keep screenshots
 of the original section and the new section on the same tab. With the
 track off and no history, only armed or existing honors should appear.
 Verify the Crown is absent and no sound is fired. Review the exact merged

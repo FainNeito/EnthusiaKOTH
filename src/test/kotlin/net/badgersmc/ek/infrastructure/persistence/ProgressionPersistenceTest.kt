@@ -125,6 +125,65 @@ class ProgressionPersistenceTest {
         assertEquals("koth_first_ascent",store.playerClaims(p).single().value)
     }
 
+    @Test fun oneHillAndMixedFutureArenasBothEarnThreeUniqueClaimsWithoutBackfillOrRelocking() {
+        val ds = source()
+        val shared = CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED)
+        val distinct = CosmeticTrack.optIn(ProgressionPolicy())
+        for (onlyWinter in listOf(true, false)) {
+            var profile = shared
+            val store = SqlProgressionStore(ds) { profile }.apply { init() }
+            val player = UUID.randomUUID()
+            val expected = listOf("koth_first_ascent", "koth_contender", "koth_veteran")
+            for (i in 0..24) {
+                val hill = if (onlyWinter || i < 4) "koth2" else "next_hill_${i % 4}"
+                val result = cosmeticMatch(player, i).copy(arena=hill, arenaIdentity=hill)
+                accept(ds, result)
+                store.complete(result)
+                store.complete(result)
+                val unlocked = when { i < 4 -> 1; i < 24 -> 2; else -> 3 }
+                assertEquals(expected.take(unlocked).toSet(), store.playerClaims(player).map { it.value }.toSet())
+                assertEquals(unlocked, store.playerClaims(player).size)
+            }
+            val claim = store.playerClaims(player).first()
+            assertTrue(store.transition(claim.id, player, "PENDING", "SENDING"))
+            assertTrue(store.transition(claim.id, player, "SENDING", "GRANTED"))
+            val before = store.playerClaims(player)
+            profile = distinct
+            assertTrue(store.progress(player)!!.values.all { it == 100 })
+            val cold = SqlProgressionStore(ds) { profile }.apply { init() }
+            assertEquals(before, cold.playerClaims(player))
+            assertEquals(2, cold.cosmeticReceipts(player).values.count { !it })
+            assertEquals(1, cold.cosmeticReceipts(player).values.count { it })
+            assertTrue(cold.playerClaims(UUID.randomUUID()).isEmpty())
+        }
+    }
+
+    @Test fun switchingScopeDoesNotMintClaimsAndOneRepeatedOpponentOrDayNeverFinishesHigherTiers() {
+        val ds = source()
+        var profile = CosmeticTrack.optIn(ProgressionPolicy())
+        val store = SqlProgressionStore(ds) { profile }.apply { init() }
+        val players = List(3) { UUID.randomUUID() }
+        players.forEachIndexed { group, player ->
+            repeat(25) { i ->
+                val base = cosmeticMatch(player, i)
+                val match = base.copy(arena="koth2", arenaIdentity="koth2",
+                    opponents=if (group == 1) setOf("guild:only") else base.opponents,
+                    at=if (group == 2) at.plusSeconds(i * 900L) else base.at)
+                accept(ds, match)
+                store.complete(match)
+            }
+        }
+        profile = CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED)
+        assertEquals(99, store.progress(players[0])!!["veteran"])
+        players.forEach { assertEquals(1, store.playerClaims(it).size) }
+        assertTrue(store.progress(players[1])!!.getValue("contender") < 99)
+        assertTrue(store.progress(players[2])!!.getValue("veteran") < 99)
+        val next = cosmeticMatch(players[0],25).copy(arena="winter",arenaIdentity="winter")
+        accept(ds,next)
+        store.complete(next)
+        assertEquals(3, store.playerClaims(players[0]).size)
+    }
+
     @Test fun oneArenaCannotFinishEitherMultiArenaBundle() {
         val ds=source(); val cfg=CosmeticTrack.optIn(ProgressionPolicy())
         val store=SqlProgressionStore(ds) { cfg }; store.init()
@@ -140,7 +199,8 @@ class ProgressionPersistenceTest {
 
     @Test fun cosmeticPolicyFreezesWithoutChangingOrdinarySnapshots() {
         val m=cosmeticMatch(UUID.randomUUID(),0)
-        listOf(policy(), CosmeticTrack.optIn(ProgressionPolicy())).forEach { p ->
+        listOf(policy(), CosmeticTrack.optIn(ProgressionPolicy()),
+            CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED)).forEach { p ->
             assertEquals(m to p,MatchSnapshotCodec.decode(MatchSnapshotCodec.encode(m,p)))
         }
     }

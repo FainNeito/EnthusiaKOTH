@@ -17,6 +17,7 @@ import net.badgersmc.ek.application.StartService
 import net.badgersmc.ek.application.StartSource
 import net.badgersmc.ek.application.StartTier
 import net.badgersmc.ek.config.EnthusiaKothConfig
+import net.badgersmc.ek.domain.EventKind
 import net.badgersmc.ek.domain.KothArena
 import net.badgersmc.ek.domain.LockState
 import net.badgersmc.ek.domain.PrivateJoinResult
@@ -37,8 +38,10 @@ import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
-import java.time.ZonedDateTime
+import java.time.Duration
+import java.time.Instant
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 class KothGuiHolder internal constructor(
@@ -573,25 +576,64 @@ class KothCommand(
         player.openInventory(inventory)
     }
 
-    private fun schedule(sender: CommandSender) {
+    /** Same calendar as automatic starts; never advertise a manual opener as a scheduled match. */
+    internal fun schedule(sender: CommandSender, at: Instant = Instant.now()) {
         val cfg = cfgLoader()
         if (!cfg.schedule.enabled) {
             sender.sendMessage(lang.msg("command.error.schedule_disabled"))
             return
         }
-        val now = ZonedDateTime.now(cfg.schedule.zone)
+        val zone = cfg.schedule.zone
+        val now = at.atZone(zone)
+        val time = DateTimeFormatter.ofPattern("HH:mm")
+        val staffIds = openCrownFinals != null && sender.hasPermission("enthusiakoth.admin")
         sender.sendMessage(lang.msg("command.schedule.header"))
-        sender.sendMessage(lang.msg("command.schedule.time_now", "time" to now.format(DateTimeFormatter.ofPattern("HH:mm"))))
-        sender.sendMessage(lang.msg("command.schedule.timezone", "zone" to cfg.schedule.zone.id))
-        sender.sendMessage(Component.empty())
-        val resolved = scheduleService.occurrencesForDate(now.toLocalDate())
-        val grouped = resolved.groupBy { it.arenaId }
-        grouped.forEach { (arenaId, occurrences) ->
-            sender.sendMessage(lang.arenaMsg("command.schedule.entry", "name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent()))
+        sender.sendMessage(lang.msg("command.schedule.time_now", "time" to now.format(time)))
+        sender.sendMessage(lang.msg("command.schedule.timezone", "zone" to zone.id))
+        // Start at the weekly cutover if it is still in the future. Exclude warning lookback,
+        // already-started rounds and the exact cutoff, including a previous day's late Blitz.
+        val from = maxOf(at, cfg.schedule.weekly?.normalFrom ?: at)
+        val future = scheduleService.occurrencesBetween(from, from.plus(Duration.ofDays(8)), cfg)
+            .filter { it.instant.isAfter(at) }
+            .sortedWith(compareBy({ it.instant }, { it.id }))
+        val next = future.firstOrNull()
+        val paused = !cfg.locks.state.allows(EventKind.SCHEDULED)
+        if (paused) {
+            sender.sendMessage(MenuStyle.hint("Automatic KOTH starts are paused."))
+        } else if (next == null) {
+            sender.sendMessage(MenuStyle.hint("No upcoming automatic KOTH is scheduled."))
+        } else {
+            val start = next.instant.atZone(zone)
+            val date = start.format(DateTimeFormatter.ofPattern("EEE, MMM d yyyy 'at' h:mm a z", Locale.ENGLISH))
+            val remaining = Duration.between(at, next.instant)
+            val countdown = buildList {
+                if (remaining.toDays() > 0) add("${remaining.toDays()}d")
+                if (remaining.toHoursPart() > 0) add("${remaining.toHoursPart()}h")
+                if (remaining.toMinutesPart() > 0) add("${remaining.toMinutesPart()}m")
+                if (isEmpty() || remaining.toSecondsPart() > 0) add("${remaining.toSecondsPart().coerceAtLeast(1)}s")
+            }.joinToString(" ")
+            sender.sendMessage(MenuStyle.hint("Next automatic KOTH in $countdown"))
+            sender.sendMessage(MenuStyle.text(date))
+        }
+        // Retain the administrative schedule IDs for Crown auditing, including elapsed slots.
+        val today = now.toLocalDate()
+        val showDate = next?.instant?.atZone(zone)?.toLocalDate()
+        val upcoming = future.takeWhile { it.instant.atZone(zone).toLocalDate() == showDate }
+        val visible = when {
+            staffIds -> scheduleService.occurrencesForDate(today).ifEmpty { upcoming }
+            paused -> emptyList()
+            else -> upcoming
+        }
+        if (staffIds && visible.isNotEmpty()) {
+            sender.sendMessage(MenuStyle.hint("Schedule IDs for ${visible.first().instant.atZone(zone).toLocalDate()}"))
+        }
+        val loaded = arenas()
+        visible.groupBy { it.arenaId }.forEach { (arenaId, occurrences) ->
+            val name = loaded[arenaId]?.name ?: if (staffIds) arenaId else "Arena to be announced"
+            sender.sendMessage(lang.arenaMsg("command.schedule.entry", "name" to name.arenaComponent()))
             occurrences.forEach { occurrence ->
-                val time = occurrence.instant.atZone(cfg.schedule.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
-                sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to time))
-                if (openCrownFinals != null && sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
+                sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to occurrence.instant.atZone(zone).format(time)))
+                if (staffIds) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
             }
         }
     }

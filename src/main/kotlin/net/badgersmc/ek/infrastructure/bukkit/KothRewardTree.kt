@@ -9,8 +9,8 @@ import org.bukkit.Material
 import java.util.UUID
 
 /**
- * Display only. Each row starts with a qualifying milestone, then the three delivered
- * cosmetics in its Tags bundle. Server firsts are siblings, never prerequisites.
+ * Display only. One row of independent honors and one row of earnable milestones.
+ * Effects are rewards of a single claim, not separately earnable challenges.
  * Coordinates are relative to the existing Guild Mastery spine, never a new root.
  */
 internal class KothRewardTree(
@@ -19,10 +19,8 @@ internal class KothRewardTree(
     pioneer: Boolean,
     private val honors: KothHonors,
     history: Boolean,
+    contributorPercent: Double = 10.0,
 ) {
-    private data class Effect(val id: String, val title: String, val type: String, val icon: Material)
-    private data class Row(val icon: Material, val effects: List<Effect>)
-
     private val rules = if (policy.enabled && !policy.cosmeticTrack) policy.releaseChallenges else emptyList()
     private val active = policy.enabled && policy.cosmeticTrack
     val collection = active || history
@@ -41,28 +39,23 @@ internal class KothRewardTree(
             column += 1f
         }
         if (showStandard) honor(STANDARD, "First Standard", Material.RED_BANNER,
-            "Score for the first guild", "to win a ranked KOTH.")
+            "Score for the first guild", "to win a ranked KOTH.", "Share: ${contributorPercent.toString().removeSuffix(".0")}% minimum.")
         if (showVictor) honor(VICTOR, "First Victor", Material.GOLDEN_SWORD,
             "Be the first to win", "a ranked solo KOTH.")
         if (showPioneer) honor(PIONEER, "Blitz Pioneer", Material.CLOCK,
-            "Win the first full", "ranked Blitz series.", "Guild credit requires", "scoring in a round", "your guild wins.")
+            "Win the first full", "ranked Blitz series.", "Guild credit requires", "scoring in a round", "your guild wins.", "Share: ${contributorPercent.toString().removeSuffix(".0")}% minimum.")
 
-        // Match the existing white-banner tree: one column per icon, with
-        // one and a half grid units between rows along its vertical spine.
         var y = if (isEmpty()) 0f else ROW_STEP
-        for ((rule, title) in tiers) {
-            val row = rows.getValue(rule.id)
-            val parent = milestone(rule.id)
-            val info = if (active) requirements(rule) + "Claim via /koth claims."
-                else listOf("Past KOTH collection.", "New unlocks paused.", "Check /koth claims.")
-            add(Node(parent, null, title, listOf("KOTH collection") + info, row.icon, if (rule.id == "veteran") "CHALLENGE" else "GOAL", 1f, y))
-            row.effects.forEachIndexed { index, effect ->
-                add(Node("cosmetics/${effect.id}", parent, effect.title,
-                    listOf(effect.type, "$title set.", "One claim unlocks all."),
-                    effect.icon, "TASK", 2f + index, y))
-            }
-            y += ROW_STEP
+        tiers.forEachIndexed { index, bundle ->
+            val id = bundle.rule.id
+            val rule = if (active) policy.releaseChallenges.single { it.id == id } else bundle.rule
+            val info = if (active) bundleRequirements(policy, rule)
+                else listOf("Past KOTH collection.", "New unlocks paused.")
+            add(Node(milestone(id), null, bundle.title, info + listOf(
+                "Earn: tag + 3 cosmetics", bundle.finisher, bundle.secondary, bundle.message, "Claim: /koth claims",
+            ), helmets.getValue(id), if (id == "veteran") "CHALLENGE" else "GOAL", index + 1f, y))
         }
+        if (tiers.isNotEmpty()) y += ROW_STEP
         // Preserve custom challenges and their saved keys. The unreleased Crown is not
         // in releaseChallenges and neither tag claims nor queue acks are issuance proof.
         rules.forEachIndexed { index, rule ->
@@ -84,12 +77,24 @@ internal class KothRewardTree(
             val receipt = receipts[id]
             val partial = if (active) (progress[id] ?: 0).coerceIn(0, 99) * 10 else 0
             put(milestone(id), if (receipt != null) 1000 else partial)
-            for (effect in rows.getValue(id).effects) put("cosmetics/${effect.id}", complete(receipt == true))
         }
         for (rule in rules) put(rule.id, (progress[rule.id] ?: 0).coerceIn(0, 100) * 10)
     }
 
     private fun complete(value: Boolean) = if (value) 1000 else 0
+
+    private fun bundleRequirements(policy: ProgressionPolicy, rule: ChallengeRule) = listOf(
+        "KOTH public wins only",
+        "${count(rule.wins, "win")} | ${count(rule.opponents, "rival side")}",
+        "${count(rule.days, "UTC day")} | ${duration(rule.seconds)} scoring",
+        if (policy.cosmeticArenaScope == CosmeticTrack.ArenaScope.SHARED) "Any eligible arena"
+        else "Distinct arenas: ${rule.arenas}",
+        "Each win: ${policy.contributionPercent.toString().removeSuffix(".0")}% share",
+        "${policy.minimumScoringSeconds}s scoring minimum",
+        "${policy.minimumOppositionSeconds}s opposition min.",
+    )
+
+    private fun count(n: Int, unit: String) = "$n $unit" + if (n == 1) "" else "s"
 
     private fun requirements(rule: ChallengeRule) = listOf(
         "Protected wins: ${rule.wins}",
@@ -110,23 +115,7 @@ internal class KothRewardTree(
         const val VICTOR = "honors/first_victor"
         const val PIONEER = "honors/blitz_pioneer"
 
-        // IDs match EnthusiaTags.KothCollection. The parent KOTH_TAG is the one receipt.
-        val rows = mapOf(
-            "first_ascent" to Row(Material.IRON_HELMET, listOf(
-                Effect("koth_rimefall", "Rimefall", "Kill animation", Material.SNOWBALL),
-                Effect("koth_summit_call", "Summit Call", "Join message", Material.GOAT_HORN),
-                Effect("koth_frostline_farewell", "Frostline Farewell", "Leave message", Material.FEATHER),
-            )),
-            "contender" to Row(Material.GOLDEN_HELMET, listOf(
-                Effect("koth_ember_sigil", "Ember Sigil", "Kill animation", Material.FIRE_CHARGE),
-                Effect("koth_emberwake", "Emberwake", "Death effect", Material.CAMPFIRE),
-                Effect("koth_standard_breaker", "Standard Breaker", "Kill message", Material.ORANGE_BANNER),
-            )),
-            "veteran" to Row(Material.NETHERITE_HELMET, listOf(
-                Effect("koth_black_banner", "Black Banner", "Kill animation", Material.BLACK_BANNER),
-                Effect("koth_last_light", "Last Light", "Death effect", Material.GLOW_BERRIES),
-                Effect("koth_beneath_the_ice", "Beneath the Ice", "Kill message", Material.PACKED_ICE),
-            )),
-        )
+        val helmets = mapOf("first_ascent" to Material.IRON_HELMET, "contender" to Material.GOLDEN_HELMET,
+            "veteran" to Material.NETHERITE_HELMET)
     }
 }

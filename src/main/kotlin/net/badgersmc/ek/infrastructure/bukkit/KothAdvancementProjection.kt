@@ -24,7 +24,8 @@ class KothAdvancementProjection(
         val policy = settings.policy()
         val cfg = config()
         val tree = KothRewardTree(policy, cfg.serverFirstsEnabled, cfg.schedule.weekly?.pioneerMode != null,
-            stats.advancementHonors(), !policy.cosmeticTrack && store.hasCosmeticHistory())
+            stats.advancementHonors(), !policy.cosmeticTrack && store.hasCosmeticHistory(),
+            cfg.fairness.contributorMinimumPercent)
         if (tree.nodes.isEmpty()) {
             if (provider === current) current.removeTree(plugin, "ekoth")
             provider = null
