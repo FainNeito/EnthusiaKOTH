@@ -11,6 +11,9 @@ import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.config.LockConfig
 import net.badgersmc.ek.config.PrivateTestingConfig
 import net.badgersmc.ek.config.ScheduleConfig
+import net.badgersmc.ek.config.BlitzConfig
+import net.badgersmc.ek.config.WeeklySchedule
+import net.badgersmc.ek.config.ArenaConfig
 import net.badgersmc.ek.domain.CaptureZone
 import net.badgersmc.ek.domain.EventKind
 import net.badgersmc.ek.domain.KothArena
@@ -541,12 +544,48 @@ class KothQueueTest {
         assertEquals(listOf("moving"), service.queuedEvents().map { it.arenaId })
     }
 
+    @Test fun exclusiveCalendarDropsObsoleteReadyAndActivatingAndClipsALateBlitzEnd() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        val cutover = Instant.parse("2026-12-18T18:00:00Z")
+        val upcoming = arena("blitz")
+        val rotation = WeeklySchedule(cutover.minusSeconds(8 * 3600L), cutover, listOf(java.time.LocalTime.of(5,0), java.time.LocalTime.of(13,0)), listOf("normal"))
+        val timed = ScheduleConfig(enabled = true, zone = zone, weekly = rotation,
+            blitz = BlitzConfig(enabled = true, arenas = listOf("blitz"), days = setOf(java.time.DayOfWeek.FRIDAY)))
+        val cfg = EnthusiaKothConfig(schedule = timed, arenas = mapOf("blitz" to ArenaConfig()))
+        val round = WeeklyCalendar.occurrences(cfg, cutover.atZone(zone).toLocalDate()).first()
+        val valid = QueuedEvent(upcoming.id, EventKind.SCHEDULED, cutover, teamMode = round.teamMode, occurrenceId = round.id)
+        val old = valid.copy(occurrenceId = "legacy:0:blitz")
+        val store = InMemoryEventQueueStore(listOf(old, old.copy(state = QueuedEventState.ACTIVATING, activationId = UUID.randomUUID()), valid))
+        val early = cutover.minusSeconds(8 * 3600L)
+        val prior = QueuedEvent("normal", EventKind.SCHEDULED, early, teamMode = TeamMode.GUILD, occurrenceId = "arena:normal:0:2026-12-18:05:00:${early.toEpochMilli()}")
+        val earlier = service(InMemoryEventQueueStore(listOf(prior)), LockState.UNLOCKED, mapOf("normal" to arena("normal", "conquest")),
+            clock = Clock.fixed(early.plusSeconds(5), zone), schedule = timed)
+        earlier.processQueue()
+        assertEquals(prior.occurrenceId, earlier.activeEvent?.occurrenceId)
+        val logs = mutableListOf<String>()
+        val instance = service(store, LockState.UNLOCKED, mapOf("blitz" to upcoming), logs,
+            clock = Clock.fixed(cutover.plusSeconds(45), zone), schedule = timed)
+        instance.processQueue()
+        assertEquals(2, logs.count { it.contains("Skipping fenced") })
+        assertEquals(round.id, instance.activeEvent?.occurrenceId)
+        assertEquals(cutover.plusSeconds(300), instance.activeEvent?.endsAt)
+        assertTrue(store.load().isEmpty())
+        val stale = InMemoryEventQueueStore(listOf(valid.copy(state = QueuedEventState.ACTIVATING, activationId = UUID.randomUUID())))
+        val delayed = service(stale, LockState.UNLOCKED, mapOf("blitz" to upcoming),
+            clock = Clock.fixed(cutover.plusSeconds(300), zone), schedule = timed)
+        delayed.processQueue()
+        assertNull(delayed.activeEvent)
+        assertTrue(stale.load().isEmpty())
+        assertFalse(delayed.startEvent(arena("disabled", "moving"), kind = EventKind.ADMIN))
+    }
+
     private fun service(
         store: EventQueueStore,
         lock: LockState,
         arenaMap: Map<String, KothArena>,
         logs: MutableList<String> = mutableListOf(),
         clock: Clock = Clock.fixed(now, ZoneOffset.UTC),
+        schedule: ScheduleConfig = ScheduleConfig(),
         lockProvider: () -> LockState = { lock },
     ): KothService {
         val lang = mockk<LangService>(relaxed = true)
@@ -555,6 +594,8 @@ class KothQueueTest {
             cfgLoader = {
                 EnthusiaKothConfig(
                     locks = LockConfig(lockProvider()),
+                    schedule = schedule,
+                    arenas = arenaMap.mapValues { ArenaConfig(family = it.value.family) },
                     display = DisplayConfig(zoneBorder = false),
                     discord = DiscordConfig(enabled = false),
                 )

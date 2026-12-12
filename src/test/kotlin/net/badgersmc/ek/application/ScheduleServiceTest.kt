@@ -290,7 +290,25 @@ class ScheduleServiceTest {
     }
 
     @Test
-    fun `pre-start warning is actually delivered once`() {
+    fun `short delayed notices say how many seconds actually remain and never send twice`() {
+        val now = Instant.parse("2026-08-06T11:59:50.050Z")
+        val store = InMemoryScheduleStateStore().apply { setLastEvaluation(now.minusSeconds(3)) }
+        val minutes = mutableListOf<Pair<String, Int>>()
+        val messages = mutableListOf<String>()
+        val service = service(now, listOf(arena("capture", listOf("12:00"))), store, mockKoth(),
+            warnings = minutes, leadSeconds = 12, exactSink = { id, left ->
+                messages += "$id: ${ScheduleService.startsInSeconds(left)}"
+            })
+        service.tick()
+        service.tick()
+        assertEquals(listOf("capture: 10 seconds"), messages)
+        assertTrue(minutes.isEmpty())
+        assertEquals("1 second", ScheduleService.startsInSeconds(1))
+        assertEquals("1 minute 1 second", ScheduleService.startsInSeconds(61))
+        assertEquals("5 minutes", ScheduleService.startsInSeconds(300))
+    }
+
+    @Test fun `pre-start warning is actually delivered once`() {
         val now = Instant.parse("2026-08-06T11:55:00Z")
         val store = InMemoryScheduleStateStore().apply { setLastEvaluation(now.minusSeconds(1)) }
         val warnings = mutableListOf<Pair<String, Int>>()
@@ -444,6 +462,23 @@ class ScheduleServiceTest {
         verify(exactly = 0) { koth.queueStart(any(), any(), any(), any(), any()) }
     }
 
+    @Test fun `reward rotation excludes idle loaded arenas disabled schedules and too short rounds`() {
+        val now = Instant.parse("2026-12-12T12:00:00Z")
+        val loaded = listOf(arena("hill",listOf("13:00")).copy(durationSeconds=900),
+            arena("idle",emptyList()).copy(durationSeconds=900),
+            arena("short",listOf("14:00")),arena("reserve",emptyList()).copy(durationSeconds=900))
+        val policy = CosmeticTrack.optIn(ProgressionPolicy())
+        fun rotation(enabled: Boolean=true, blitz: BlitzConfig=BlitzConfig(), times: List<String> = emptyList()) =
+            service(now,loaded,InMemoryScheduleStateStore(),mockKoth(),enabled=enabled,globalTimes=times,blitz=blitz)
+                .upcomingRewardArenas(policy)
+        assertEquals(setOf("hill"),rotation())
+        assertTrue(rotation(enabled=false).isEmpty())
+        assertEquals(setOf("hill","idle","reserve"),rotation(times=listOf("16:00")))
+        val short = BlitzConfig(enabled=true,arenas=listOf("idle"),roundSeconds=60)
+        assertEquals(setOf("hill"),rotation(blitz=short))
+        assertEquals(setOf("hill","idle"),rotation(blitz=short.copy(roundSeconds=900)))
+    }
+
     private fun mockKoth(): KothService = mockk(relaxed = true) {
         every { queueStart(any(), any(), any(), any(), any()) } returns true
     }
@@ -461,6 +496,8 @@ class ScheduleServiceTest {
         globalTimes: List<String> = emptyList(),
         configured: Map<String, ArenaConfig> = emptyMap(),
         blitz: BlitzConfig = BlitzConfig(),
+        leadSeconds: Int = 300,
+        exactSink: ((String, Int) -> Unit)? = null,
     ) = ScheduleService(
         cfgLoader = {
             EnthusiaKothConfig(
@@ -468,7 +505,7 @@ class ScheduleServiceTest {
                 schedule = ScheduleConfig(
                     enabled = enabled,
                     zone = zone,
-                    preStartWarningSeconds = 300,
+                    preStartWarningSeconds = leadSeconds,
                     times = globalTimes,
                     blitz = blitz,
                 ),
@@ -479,6 +516,7 @@ class ScheduleServiceTest {
         stateStore = store,
         clock = Clock.fixed(now, ZoneOffset.UTC),
         warningSink = { id, minutes -> warnings += id to minutes },
+        exactWarningSink = exactSink,
         logger = logs::add,
         discordWarningMinutes = { discordMinutes },
         discordWarningSink = { id, minutes -> discordWarnings += id to minutes },

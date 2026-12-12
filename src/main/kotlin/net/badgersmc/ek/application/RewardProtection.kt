@@ -27,6 +27,14 @@ interface RewardProtectionStore {
     fun reject(eventId: UUID, arena: String, now: Instant, reason: String)
 }
 
+/** A refusal is not always a policy limit: never infer a repeat from a duplicate ID or I/O error. */
+enum class ReservationOutcome { ACCEPTED, REPEATED_OPPONENT, DUPLICATE }
+
+interface DetailedRewardProtectionStore : RewardProtectionStore {
+    fun reserveOutcome(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
+                       now: Instant, config: RewardProtectionConfig, detail: String): ReservationOutcome
+}
+
 /** Match identities are fixed; alliance edges only grow during a match. */
 class ProtectedMatch(val config: RewardProtectionConfig, val mode: TeamMode, roster: ProtectionRoster?) {
     private val memberships = roster?.memberships?.mapValues { it.value.toSet() }.orEmpty()

@@ -22,8 +22,16 @@ object KothSounds {
         SoundLayer("minecraft:entity.elder_guardian.curse", 0.35f, 0.5f, 14L, master = true),
     )
 
+    /** One war horn, thunder, then two descending tolls. No custom pack or world effects. */
+    val OVERTIME = listOf(
+        layer(0, "item.goat_horn.sound.1", 0.75f, 0.8f),
+        layer(4, "entity.lightning_bolt.thunder", 0.4f, 0.65f),
+        layer(12, "block.bell.use", 0.7f, 0.75f),
+        layer(26, "block.bell.use", 0.6f, 0.55f),
+    )
+
     /** In the order a KOTH plays them. */
-    val NAMES = listOf("start", "capture", "lost", "victory")
+    val NAMES = listOf("start", "capture", "lost", "overtime", "victory")
 
     /** A note block's pitch for a note [semitones] above F#3, the lowest it plays (F#3 = 0.5, F#4 = 1.0, F#5 = 2.0). */
     private fun note(semitones: Int): Float = Math.pow(2.0, (semitones - 12) / 12.0).toFloat()
@@ -93,6 +101,7 @@ object KothSounds {
     /** The notes of [name] as currently configured; empty when every note of it is switched off. */
     fun cue(name: String, sounds: CaptureSoundsConfig): List<SoundLayer> = when (val resolved = resolve(name)) {
         "start" -> OPENING
+        "overtime" -> OVERTIME
         "capture" -> listOf(sounds.capture, sounds.captureAccent, sounds.captureAccent2, sounds.captureAccent3).layers()
         "lost" -> listOf(sounds.lost).layers()
         "victory" -> sounds.victoryNotes().layers()

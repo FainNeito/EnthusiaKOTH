@@ -28,6 +28,7 @@ data class CaptureZone(
     val corner2: Location,
     val radius: Double = 5.0, // used by MOVING family — radius around moving point
     val shape: CaptureShape = CaptureShape.SQUARE,
+    val footprint: CaptureFootprint? = null,
 ) {
     val minX: Double get() = minOf(corner1.x, corner2.x)
     val maxX: Double get() = maxOf(corner1.x, corner2.x)
@@ -49,7 +50,7 @@ data class CaptureZone(
         return loc.x in minX..maxX
                 && loc.y in minOf(corner1.y, corner2.y)..maxOf(corner1.y, corner2.y)
                 && loc.z in minZ..maxZ
-                && shape.covers(loc.x - centerX, loc.z - centerZ, halfWidth)
+                && (footprint?.covers(loc.x, loc.z) ?: shape.covers(loc.x - centerX, loc.z - centerZ, halfWidth))
     }
 
     fun verticalBounds(): Pair<Double, Double> =

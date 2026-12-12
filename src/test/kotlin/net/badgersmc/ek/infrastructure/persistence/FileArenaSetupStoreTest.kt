@@ -22,6 +22,23 @@ class FileArenaSetupStoreTest {
         assertEquals("custom", yaml.getString("arenas.hill.reward-family"))
         assertEquals(listOf("spawn", "warzone", "market"), yaml.getStringList("notifications.capture-regions"))
     }
+    @Test fun `an unrelated staff edit preserves the existing fixed floor through reload`() {
+        val file = file()
+        val rows = listOf(".#.", "###", ".#.")
+        YamlConfiguration.loadConfiguration(file).apply {
+            set("arenas.hill.center.x", .5); set("arenas.hill.center.z", -.5)
+            set("arenas.hill.capture-footprint", rows)
+            save(file)
+        }
+        val store = FileArenaSetupStore(file)
+        val snapshot = store.read()
+        store.write("hill", snapshot.arenas.getValue("hill").copy(displayName = "WinterFell"), snapshot.revision)
+        val saved = FileArenaSetupStore(file).read().arenas.getValue("hill")
+        assertEquals(rows, saved.captureFootprint)
+        assertNotNull(saved.fixedFootprint())
+        assertEquals("WinterFell", saved.displayName)
+    }
+
     @Test fun `failed atomic replacement preserves original and removes temporary file`() {
         val file = file(); val before = file.readText()
         val store = FileArenaSetupStore(file) { _, _ -> throw java.io.IOException("disk failure") }; val snapshot = store.read()

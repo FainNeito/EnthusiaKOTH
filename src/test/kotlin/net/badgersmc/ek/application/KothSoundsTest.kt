@@ -23,6 +23,18 @@ class KothSoundsTest {
         assertEquals(KothSounds.OPENING, KothSounds.cue("start", defaults))
     }
 
+    @Test fun `overtime preview is the exact in-match horn thunder and two falling bells`() {
+        val notes = KothSounds.cue("overtime", defaults)
+        assertEquals(KothSounds.OVERTIME, notes)
+        assertTrue("overtime" in KothSounds.NAMES)
+        assertEquals(listOf(
+            SoundLayer("minecraft:item.goat_horn.sound.1", 0.75f, 0.8f),
+            SoundLayer("minecraft:entity.lightning_bolt.thunder", 0.4f, 0.65f, 4),
+            SoundLayer("minecraft:block.bell.use", 0.7f, 0.75f, 12),
+            SoundLayer("minecraft:block.bell.use", 0.6f, 0.55f, 26),
+        ), notes)
+    }
+
     @Test fun `the victory sound is Triumph by default`() {
         assertEquals(KothSounds.cue("victory-triumph", defaults), KothSounds.cue("victory", defaults))
         assertEquals(11, KothSounds.cue("victory", defaults).size)

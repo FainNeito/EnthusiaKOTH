@@ -44,3 +44,11 @@ Event ends: %enthusiakoth_capture_timeleft%
 ## Guild win totals
 
 `%enthusiakoth_guild_wins%` is the lifetime win count for the player’s **only** guild. It returns `0` when there is no player, no guild, or more than one membership; it never guesses which guild to use. For all memberships, use `/koth stats`: it lists each guild by name with its own total.
+
+## Conquest overtime
+
+During an opted-in [Conquest overtime](conquest-overtime.md) only, a timed arena has a
+ten-second capture target. The current and arena-specific capture fields read the
+uninterrupted hold instead of regulation points. `current_timeleft`, `currenttimeleft`
+and `<id>_timeleft` count down to the same overtime deadline. Regulation Conquest,
+Score and Moving continue to report `N/A` for capture fields.

@@ -1,5 +1,7 @@
 package net.badgersmc.ek.infrastructure.persistence
 
+import net.badgersmc.ek.domain.ServerFirst
+import net.badgersmc.ek.domain.TeamMode
 import java.io.File
 import java.sql.Connection
 import java.util.concurrent.ConcurrentHashMap
@@ -20,12 +22,26 @@ class SqlStatsRepository(
     private data class TimedWin(val entity: String, val arena: String, val at: Instant)
     private val timedWins = ConcurrentHashMap<UUID, TimedWin>()
 
+    private val firsts = ConcurrentHashMap<TeamMode, ServerFirst>()
+    internal val blitzPioneer = BlitzPioneerLedger(dataSource)
+
+    fun serverFirst(mode: TeamMode): ServerFirst? = firsts[mode]
+
+    /** Existing statistics-only callers cannot mint recognition or overwrite a first. */
+    fun recordWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant) {
+        writeWin(eventId, entityKey, arenaId, at, null)
+    }
+
+    /** True only for the transaction creating this slot. Never announce from a lookup or during recovery. */
+    internal fun recordCandidate(candidate: ServerFirst): Boolean =
+        writeWin(candidate.eventId, candidate.winner.storageKey(), candidate.arenaId, candidate.wonAt, candidate)
+
     /**
      * The event ID fences the journal and all three counters in the same SQLite transaction.
      * Pre-journal wins retain their undated baseline; replaying an existing event never adds a win.
      */
     @Synchronized
-    fun recordWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant) {
+    private fun writeWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant, candidate: ServerFirst?): Boolean {
         val arena = ArenaKey(entityKey, arenaId.lowercase())
         val family = FamilyKey(entityKey, familyResolver(arenaId).lowercase())
         dataSource.connection.use { connection ->
@@ -42,8 +58,10 @@ class SqlStatsRepository(
                 }
                 if (!inserted) {
                     connection.rollback()
-                    return
+                    return false
                 }
+                val first = candidate?.takeIf { it.winner.mode !in firsts.keys &&
+                    ServerFirstLedger.claim(connection, it, migrationOutcome) }
                 val arenaWins = incrementCounter(connection,
                     "INSERT INTO koth_stats(entity_key, koth_name, wins) VALUES(?, ?, ?) ON CONFLICT(entity_key, koth_name) DO UPDATE SET wins = MAX(koth_stats.wins + 1, excluded.wins) RETURNING wins",
                     listOf(entityKey, arena.arena), arenaCache[arena] ?: 0)
@@ -57,7 +75,10 @@ class SqlStatsRepository(
                 arenaCache[arena] = arenaWins
                 familyCache[family] = familyWins
                 totalCache[entityKey] = totalWins
-                timedWins[eventId] = TimedWin(entityKey, arenaId, Instant.ofEpochMilli(at.toEpochMilli()))
+                val wonAt = Instant.ofEpochMilli(at.toEpochMilli())
+                timedWins[eventId] = TimedWin(entityKey, arenaId, wonAt)
+                if (first != null) firsts[first.winner.mode] = first.copy(wonAt = wonAt)
+                return first != null
             } catch (error: Throwable) {
                 connection.rollback()
                 throw error
@@ -96,6 +117,8 @@ class SqlStatsRepository(
                     while (rows.next()) timedWins[java.util.UUID.fromString(rows.getString(1))] = TimedWin(rows.getString(2), rows.getString(3), java.time.Instant.ofEpochMilli(rows.getLong(4)))
                 }
             }
+            firsts.clear()
+            firsts.putAll(ServerFirstLedger.load(connection))
             backfillTotals(connection)
         }
         migrationOutcome = legacyStatsFile?.let { file ->
@@ -103,6 +126,9 @@ class SqlStatsRepository(
         } ?: LegacyMigrationOutcome.NotNeeded
         legacyStatsFile?.takeIf(File::isFile)?.let(::ensureLegacyPlaceholderBaselines)
         loadCaches()
+        runCatching { blitzPioneer.init() }.onFailure {
+            logger("Unable to load Blitz Pioneer; recognition needs reconciliation", it)
+        }
         val failure = migrationOutcome as? LegacyMigrationOutcome.Failed
         if (failure != null) installFallback(failure.fallbackRecords)
     }

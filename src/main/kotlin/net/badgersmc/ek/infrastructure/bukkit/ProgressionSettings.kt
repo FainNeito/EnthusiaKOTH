@@ -44,7 +44,13 @@ class ProgressionSettings(private val plugin: JavaPlugin) {
                     requireReadiness=y.getBoolean("integrity.require-readiness",false),
                     acceptedArenas=y.getStringList("integrity.accepted-arenas").toSet(),
                 ),
-            ).also { it.validate() }
+            ).also { it.validate() }.let { base ->
+                if (!y.getBoolean("cosmetic-track", false)) base
+                else runCatching { CosmeticTrack.optIn(base) }.getOrElse {
+                    plugin.logger.severe("KOTH cosmetic track disabled; keeping existing payout mode: " + it.message)
+                    base
+                }
+            }
         }.getOrElse { plugin.logger.severe("Invalid progression.yml: progression disabled: ${it.message}"); ProgressionPolicy() }
     }
 }
