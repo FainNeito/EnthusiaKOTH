@@ -22,8 +22,22 @@ class OperationalEvidenceTest {
     private val schedule get() = temp.resolve("schedule.dat").toFile()
     private val queue get() = temp.resolve("queue.dat").toFile()
     private fun store(failSchedule: () -> Boolean = { false }) = FileOperationalStateStore(schedule, queue, { _, _ -> },
-        schedulePersistInterceptor = { if (failSchedule()) error("injected schedule write failure") })
+        crownEvidence = true, schedulePersistInterceptor = { if (failSchedule()) error("injected schedule write failure") })
     private fun row(id: String) = QueuedEvent("hill", EventKind.SCHEDULED, at, teamMode = TeamMode.SOLO, occurrenceId = id)
+
+    @Test fun `release cursor precision and legacy file format remain independent of preview evidence`() {
+        val cursor = at.plusNanos(421)
+        schedule.writeText("unrecognized\n")
+        queue.writeText("unknown\n")
+        val release = FileOperationalStateStore(schedule, queue, { _, _ -> })
+        release.load()
+        release.setLastEvaluation(cursor)
+        release.save(emptyList())
+        assertEquals(cursor, release.lastEvaluation())
+        assertEquals("last=" + at.toEpochMilli(), schedule.readText().trim())
+        assertTrue(queue.readText().isEmpty())
+        assertNull(release.verifiedSnapshot())
+    }
 
     private fun clean(): FileOperationalStateStore = store().also {
         it.setLastEvaluation(at)
@@ -78,7 +92,7 @@ class OperationalEvidenceTest {
         assertNull(restarted.verifiedSnapshot())
 
         File(temp.toFile(), "lossy").mkdirs()
-        val lossy = FileOperationalStateStore(File(temp.toFile(), "lossy/s.dat"), File(temp.toFile(), "lossy/q.dat"), { _, _ -> })
+        val lossy = FileOperationalStateStore(File(temp.toFile(), "lossy/s.dat"), File(temp.toFile(), "lossy/q.dat"), { _, _ -> }, crownEvidence = true)
         lossy.setLastEvaluation(at)
         File(temp.toFile(), "lossy/q.dat").writeText(
             "q|${b64("hill")}|SCHEDULED|${at.toEpochMilli()}|SOLO|READY|0|${at.toEpochMilli()}|***|-\n")

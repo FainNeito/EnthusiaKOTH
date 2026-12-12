@@ -94,8 +94,8 @@ class KothService(
     private val rewardedStartIssues: (KothArena) -> List<String> = { emptyList() },
     private val arenaIdentity: (KothArena) -> String = { it.id },
     private val scheduleSound: (Long, () -> Unit) -> Unit = { _, _ -> },
-    private val bindScheduledMatch: (QueuedEvent, UUID) -> Boolean = { _, _ -> true },
-    private val acknowledgeDiscarded: (QueuedEvent) -> Boolean = { true },
+    private val bindScheduledMatch: ((QueuedEvent, UUID) -> Boolean)? = null,
+    private val acknowledgeDiscarded: ((QueuedEvent) -> Boolean)? = null,
     /** Runs once a blitz round goes live, after its normal start announcement. */
     private val blitzRoundStarted: (BlitzRound, KothEvent) -> Unit = { _, _ -> },
     /** Seconds an arena spends building itself before its KOTH goes live; 0 when it has no recorded build. */
@@ -1261,7 +1261,7 @@ class KothService(
         val cfg = cfgLoader()
         if (!cfg.locks.state.allows(next.startSource)) return false
         val activationId = next.activationId ?: return false
-        if (next.startSource == EventKind.SCHEDULED) {
+        if (bindScheduledMatch != null && next.startSource == EventKind.SCHEDULED) {
             val allowed = runCatching { bindScheduledMatch(next, activationId) }.getOrElse {
                 logger("Scheduled match binding unavailable for " + next.occurrenceId, it)
                 return false
@@ -1334,6 +1334,16 @@ class KothService(
     }
 
     private fun removeInvalidQueued(next: QueuedEvent) {
+        if (acknowledgeDiscarded == null) {
+            eventQueue.removeAt(0)
+            if (!persistQueue()) {
+                eventQueue.add(0, next)
+                logger("Could not durably remove invalid queued KOTH '${next.arenaId}'; keeping it until the removal can be persisted", null)
+                return
+            }
+            logger("Removing permanently invalid queued KOTH '${next.arenaId}'", null)
+            return
+        }
         val discarded=next.copy(state=QueuedEventState.DISCARDED)
         eventQueue[0]=discarded
         if (!persistQueue()) {
@@ -1347,6 +1357,8 @@ class KothService(
     }
 
     private fun reconcileDiscarded(entry: QueuedEvent): Boolean {
+        // Never replay a foreign preview record as a new match or silently acknowledge it.
+        if (acknowledgeDiscarded == null) return false
         val acknowledged=runCatching { acknowledgeDiscarded(entry) }.getOrElse {
             logger("Could not reconcile discarded KOTH '${entry.arenaId}'",it);false
         }
@@ -1372,7 +1384,7 @@ class KothService(
         attempts = if (event.attempts == Int.MAX_VALUE) Int.MAX_VALUE else event.attempts + 1,
         nextAttemptAt = now.plusSeconds(QUEUE_RETRY_SECONDS),
         state = QueuedEventState.READY,
-        activationId = event.activationId,
+        activationId = if (bindScheduledMatch == null) null else event.activationId,
     )
 
     fun nextQueued(): QueuedEvent? = synchronized(this) { eventQueue.firstOrNull { it.state != QueuedEventState.COMPLETED } }
@@ -1388,6 +1400,13 @@ class KothService(
     fun clearQueue(): Boolean {
         // A discarded row is the durable retry record for an unacknowledged cancellation.
         if (eventQueue.any { it.state == QueuedEventState.DISCARDED }) return false
+        if (acknowledgeDiscarded == null) {
+            val previous = eventQueue.toList()
+            eventQueue.clear()
+            if (persistQueue()) return true
+            eventQueue.addAll(previous)
+            return false
+        }
         if (queueDirty && !persistQueue()) return false
         // An activation that is already live must finish through the normal lifecycle.
         if (eventQueue.any { queued -> queued.state == QueuedEventState.ACTIVATING &&

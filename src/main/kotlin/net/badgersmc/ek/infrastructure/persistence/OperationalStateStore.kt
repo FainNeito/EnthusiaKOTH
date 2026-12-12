@@ -133,6 +133,7 @@ class FileOperationalStateStore(
     private val schedulePersistObserver: () -> Unit = {},
     private val schedulePersistInterceptor: () -> Unit = {},
     private val queuePersistInterceptor: () -> Unit = {},
+    private val crownEvidence: Boolean = false,
 ) : ScheduleStateStore, EventQueueStore {
     companion object {
         internal val EVALUATION_PERSIST_INTERVAL: Duration = Duration.ofMinutes(1)
@@ -172,7 +173,7 @@ class FileOperationalStateStore(
         lastPersistedEvaluation = evaluated
     }
 
-    private fun taintSchedule() { scheduleTaint = scheduleTaint ?: Instant.now().toEpochMilli().toString() }
+    private fun taintSchedule() { if (crownEvidence) scheduleTaint = scheduleTaint ?: Instant.now().toEpochMilli().toString() }
 
     private fun parseEvaluation(line: String): Instant? = line.removePrefix("last=").toLongOrNull()?.let(Instant::ofEpochMilli)
 
@@ -211,6 +212,7 @@ class FileOperationalStateStore(
      * does not yet match this store's in-memory claims and persisted cursor.
      */
     @Synchronized fun verifiedSnapshot(): OperationalSnapshot? {
+        if (!crownEvidence) return null
         ensureScheduleLoaded()
         if (scheduleTaint != null || queueTaint != null) return null
         if (!scheduleFile.isFile || !queueFile.isFile) return null
@@ -254,7 +256,7 @@ class FileOperationalStateStore(
     @Synchronized override fun setLastEvaluation(value: Instant) {
         ensureScheduleLoaded()
         // The file stores milliseconds; a finer in-memory cursor would never match its strict readback.
-        evaluated = value.truncatedTo(ChronoUnit.MILLIS)
+        evaluated = if (crownEvidence) value.truncatedTo(ChronoUnit.MILLIS) else value
         val persisted = lastPersistedEvaluation
         val shouldPersist = persisted == null ||
             value.isBefore(persisted) ||
@@ -351,14 +353,14 @@ class FileOperationalStateStore(
     @Synchronized override fun load(): List<QueuedEvent> {
         if (!queueFile.isFile) return emptyList()
         return runCatching {
-            fun taint(marker: String? = null) { queueTaint = queueTaint ?: marker ?: Instant.now().toEpochMilli().toString() }
+            fun taint(marker: String? = null) { if (crownEvidence || marker != null) queueTaint = queueTaint ?: marker ?: Instant.now().toEpochMilli().toString() }
             queueFile.readLines().mapNotNull { line ->
                 loadQueuedEvent(line) { taint() }.also {
                     if (it == null && line.isNotBlank()) taint(line.takeIf { it.startsWith(QUEUE_TAINT) }?.removePrefix(QUEUE_TAINT))
                 }
             }
         }.getOrElse {
-            queueTaint = queueTaint ?: Instant.now().toEpochMilli().toString()
+            if (crownEvidence) queueTaint = queueTaint ?: Instant.now().toEpochMilli().toString()
             logger("Failed to read persisted KOTH queue; leaving it empty", it)
             emptyList()
         }

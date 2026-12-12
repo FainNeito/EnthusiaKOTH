@@ -48,6 +48,27 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 class KothQueueTest {
+    @Test fun `release queue removal and clear never generate preview discard records`() {
+        val row = QueuedEvent("missing", EventKind.SCHEDULED, now, occurrenceId = "not-a-final")
+        fun store() = FailingQueueStore(listOf(row)) { it.any { entry -> entry.state == QueuedEventState.DISCARDED } }
+        val invalid = store()
+        service(invalid, LockState.UNLOCKED, emptyMap()).processQueue()
+        assertTrue(invalid.load().isEmpty())
+        val cleared = store()
+        assertTrue(service(cleared, LockState.UNLOCKED, emptyMap()).clearQueue())
+        assertTrue(cleared.load().isEmpty())
+    }
+
+    @Test fun `release cannot consume or discard a preview-only recovery marker`() {
+        val row = QueuedEvent("hill", EventKind.SCHEDULED, now, occurrenceId = "held", state = QueuedEventState.DISCARDED)
+        val store = InMemoryEventQueueStore(listOf(row))
+        val service = service(store, LockState.UNLOCKED, mapOf("hill" to arena("hill")))
+        service.processQueue()
+        assertNull(service.activeEvent)
+        assertFalse(service.clearQueue())
+        assertEquals(listOf(row), store.load())
+    }
+
     @Test fun `committed cancellation replays after failure before binding retirement`() {
         val ds=org.sqlite.SQLiteDataSource().apply { url="jdbc:sqlite:${temp.resolve("discard-replay.db")}" }
         val events=net.badgersmc.ek.infrastructure.persistence.SqlCrownEventStore(ds).also{it.init()}
@@ -601,7 +622,7 @@ class KothQueueTest {
         val events=net.badgersmc.ek.infrastructure.persistence.SqlCrownEventStore(ds).also{it.init()}
         val recovery=net.badgersmc.ek.infrastructure.persistence.SqlCrownRecoveryEvents(ds).also{it.init()}
         val schedule=temp.resolve("$name-schedule.dat").toFile();val queue=temp.resolve("$name-queue.dat").toFile()
-        val store=FileOperationalStateStore(schedule,queue,{ _, _ -> })
+        val store=FileOperationalStateStore(schedule,queue,{ _, _ -> }, crownEvidence = true)
         init { ds.connection.use { c -> c.createStatement().use { it.execute("CREATE TABLE koth_matches(id TEXT PRIMARY KEY,winner TEXT)") } } }
         fun plan(id:String,arena:String,at:Instant):net.badgersmc.ek.infrastructure.persistence.CrownOccurrence {
             val slot=net.badgersmc.ek.infrastructure.persistence.CrownOccurrence(id,arena,at,
@@ -751,8 +772,8 @@ class KothQueueTest {
         clock: Clock = Clock.fixed(now, ZoneOffset.UTC),
         schedule: ScheduleConfig = ScheduleConfig(),
         lockProvider: () -> LockState = { lock },
-        bind: (QueuedEvent, UUID) -> Boolean = { _, _ -> true },
-        discard: (QueuedEvent) -> Boolean = { true },
+        bind: ((QueuedEvent, UUID) -> Boolean)? = null,
+        discard: ((QueuedEvent) -> Boolean)? = null,
     ): KothService {
         val lang = mockk<LangService>(relaxed = true)
         every { lang.msg(any(), *anyVararg()) } returns Component.empty()

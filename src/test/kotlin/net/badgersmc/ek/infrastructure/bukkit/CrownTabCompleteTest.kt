@@ -22,6 +22,24 @@ class CrownTabCompleteTest {
     private val player = mockk<Player>(relaxed = true).also { every { it.hasPermission(any<String>()) } returns true }
     private fun complete(vararg args: String) = command.onTabComplete(player, mockk<Command>(), "ekoth", arrayOf(*args))
 
+    @Test fun `release ignores both stale enable flags and exposes no approval surface`() {
+        for (quest in listOf(false, true)) for (recovery in listOf(false, true)) {
+            assertTrue(!net.badgersmc.ek.di.CrownRelease.requested(quest, recovery))
+        }
+        var writes = 0
+        val release = KothCommand(mockk(relaxed = true), { mockk(relaxed = true) }, mockk(relaxed = true), mockk(relaxed = true),
+            mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            { emptyMap() }, {}, {}, { _, _, _ -> "" }, { _, _ -> "" }, { _, _ -> "" }, { emptyList() },
+            acceptCrownSacrifice = { _, _, _ -> writes++; true }, acceptCrownBinding = { _, _, _ -> writes++; true })
+        val root = mockk<Command>()
+        assertTrue("crown" !in release.onTabComplete(player, root, "koth", arrayOf("")))
+        assertTrue(release.onTabComplete(player, root, "ekoth", arrayOf("crown", "")).isEmpty())
+        for (action in listOf("accept-binding", "accept-helmet-loss")) {
+            assertTrue(release.onCommand(player, root, "ekoth", arrayOf("crown", action, "final", "test-v1")))
+        }
+        assertEquals(0, writes)
+    }
+
     @Test fun `crown completes the accept command, an open final and its revision`() {
         assertTrue("crown" in complete("cr"))
         assertEquals(listOf("accept-binding", "accept-helmet-loss"), complete("crown", ""))

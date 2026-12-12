@@ -85,13 +85,14 @@ class KothCommand(
     private val acceptCrownSacrifice: (String, String, UUID) -> Boolean = { _, _, _ -> false },
     private val acceptCrownBinding: (String, String, UUID) -> Boolean = { _, _, _ -> false },
     /** Crown finals still open for acceptance, as occurrence ID to policy revision, for "binding" or "helmet-loss". */
-    private val openCrownFinals: (String) -> Map<String, String> = { emptyMap() },
+    private val openCrownFinals: ((String) -> Map<String, String>)? = null,
     private val holograms: () -> net.badgersmc.ek.infrastructure.display.KothHologramService? = { null },
     private val arenaBuild: () -> ArenaBuildService? = { null },
 ) : CommandExecutor, TabCompleter {
 
     /** /ekoth crown accept-binding|accept-helmet-loss <final> <revision>, or null when the line is not a crown command. */
     internal fun crownTabOptions(sender: CommandSender, args: Array<out String>): List<String>? {
+        if (openCrownFinals == null) return null
         if (!args.getOrNull(0).equals("crown", true) || args.size < 2 || sender !is Player || !sender.hasPermission("enthusiakoth.command")) return null
         val kind = when (args[1].lowercase()) { "accept-binding" -> "binding"; "accept-helmet-loss" -> "helmet-loss"; else -> null }
         val options = when (args.size) {
@@ -311,7 +312,8 @@ class KothCommand(
         }
         when (args[0].lowercase()) {
             "crown" -> {
-                if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player"))
+                if (openCrownFinals == null) sendHelp(sender)
+                else if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player"))
                 else if (!sender.hasPermission("enthusiakoth.command")) sender.sendMessage(lang.msg("command.error.no_permission"))
                 else if (args.size==4 && args[1]=="accept-binding") {
                     sender.sendMessage(lang.msg(if(acceptCrownBinding(args[2],args[3],sender.uniqueId)) "crown.binding-accepted" else "crown.binding-refused"))
@@ -395,7 +397,8 @@ class KothCommand(
         // One spelling per command is suggested; aliases such as cancel, editor, test and messages still work.
         val options: List<String> = when (args.size) {
             1 -> buildList {
-                addAll(listOf("gui", "schedule", "blitz", "leaderboard", "stats", "notifications", "claims", "challenges", "results", "eligibility", "crown", "help"))
+                addAll(listOf("gui", "schedule", "blitz", "leaderboard", "stats", "notifications", "claims", "challenges", "results", "eligibility", "help"))
+                if (openCrownFinals != null && sender is Player && sender.hasPermission("enthusiakoth.command")) add("crown")
                 if (canStartFromCommand(sender)) add("start")
                 if (canStartPrivate(sender) || canJoinPrivate(sender)) add("private")
                 if (admin) addAll(listOf("setup", "manage", "schedules", "rewards", "displays", "stop", "status", "lock", "holds", "reviewmatch",
@@ -588,7 +591,7 @@ class KothCommand(
             occurrences.forEach { occurrence ->
                 val time = occurrence.instant.atZone(cfg.schedule.zone).format(DateTimeFormatter.ofPattern("HH:mm"))
                 sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to time))
-                if (sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
+                if (openCrownFinals != null && sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
             }
         }
     }

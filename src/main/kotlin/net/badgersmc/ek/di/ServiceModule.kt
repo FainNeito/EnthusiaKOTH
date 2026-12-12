@@ -171,7 +171,12 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         HikariDataSource(cfg)
     }
 
+    private val crownEnabled = CrownRelease.requested(
+        quest = plugin.config.getBoolean("crown-quest.enabled"),
+        recovery = plugin.config.getBoolean("crown-recovery.enabled"),
+    )
     private val operationalState = FileOperationalStateStore(
+        crownEvidence = crownEnabled,
         scheduleFile = File(plugin.dataFolder, "schedule-state.dat"),
         queueFile = File(plugin.dataFolder, "event-queue.dat"),
         logger = { message, error ->
@@ -252,37 +257,43 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         it.init()
         plugin.server.servicesManager.register(net.badgersmc.ek.api.KothProgressionV1::class.java,it,plugin,org.bukkit.plugin.ServicePriority.Normal)
     }
-    private val crownEvents = net.badgersmc.ek.infrastructure.persistence.SqlCrownEventStore(dataSource).also { it.init() }
-    private val crownCredits = net.badgersmc.ek.infrastructure.persistence.SqlCrownQuestCredits(dataSource).also { it.init() }
-    private val crownRecovery = net.badgersmc.ek.infrastructure.bukkit.CrownRecoveryRuntime(plugin,dataSource,crownEvents)
-    private val matchCompletion = object : net.badgersmc.ek.application.MatchProgressionSink {
-        override fun complete(match: net.badgersmc.ek.application.VerifiedMatch) = complete(match, progressionSettings.policy())
+    // Keep the optional provider and every Crown database/worker behind the same release boundary.
+    private inner class CrownModule {
+        val crownEvents = net.badgersmc.ek.infrastructure.persistence.SqlCrownEventStore(dataSource).also { it.init() }
+        val crownCredits = net.badgersmc.ek.infrastructure.persistence.SqlCrownQuestCredits(dataSource).also { it.init() }
+        val crownRecovery = net.badgersmc.ek.infrastructure.bukkit.CrownRecoveryRuntime(plugin,dataSource,crownEvents)
+        val matchCompletion: net.badgersmc.ek.application.MatchProgressionSink = object : net.badgersmc.ek.application.MatchProgressionSink {
+            override fun complete(match: net.badgersmc.ek.application.VerifiedMatch) = complete(match, progressionSettings.policy())
 
-        override fun complete(match: net.badgersmc.ek.application.VerifiedMatch, frozenPolicy: net.badgersmc.ek.application.ProgressionPolicy) {
-            progressionStore.complete(match, frozenPolicy)
-            crownRecovery.complete(match.eventId)
-            val settings = plugin.config.getConfigurationSection("crown-quest") ?: return
-            if (!settings.getBoolean("enabled")) return
-            val revision = settings.getString("revision") ?: return
-            val cutover = settings.getString("cutover")?.let(java.time.Instant::parse) ?: return
-            val creditRules = net.badgersmc.ek.infrastructure.persistence.CrownCreditRules(true, cutover, revision)
-            val requirements = net.badgersmc.ek.application.CrownQuestRequirements(true, settings.getInt("wins"),
-                settings.getLong("scoring-seconds"), settings.getInt("distinct-days"))
-            if (match.at.isBefore(cutover)) return
-            val intent = crownEvents.processProtectedResult(match.eventId, creditRules, requirements, crownCredits) ?: return
-            val provider = try {
-                plugin.server.servicesManager.load(CrownFirstAwardV1::class.java)
-            } catch (_: NoClassDefFoundError) { null }
-            if (provider == null) {
-                plugin.logger.warning("First Crown award " + intent.match + " needs a configured LoreItems first-award provider.")
-                return
-            }
-            provider.stageVerifiedWinner(intent.match, intent.winner).whenComplete { staged, error ->
-                if (error != null || staged != true) plugin.logger.log(java.util.logging.Level.WARNING,
-                    "First Crown award " + intent.match + " requires custody review.", error)
+            override fun complete(match: net.badgersmc.ek.application.VerifiedMatch, frozenPolicy: net.badgersmc.ek.application.ProgressionPolicy) {
+                progressionStore.complete(match, frozenPolicy)
+                crownRecovery.complete(match.eventId)
+                val settings = plugin.config.getConfigurationSection("crown-quest") ?: return
+                if (!settings.getBoolean("enabled")) return
+                val revision = settings.getString("revision") ?: return
+                val cutover = settings.getString("cutover")?.let(java.time.Instant::parse) ?: return
+                val creditRules = net.badgersmc.ek.infrastructure.persistence.CrownCreditRules(true, cutover, revision)
+                val requirements = net.badgersmc.ek.application.CrownQuestRequirements(true, settings.getInt("wins"),
+                    settings.getLong("scoring-seconds"), settings.getInt("distinct-days"))
+                if (match.at.isBefore(cutover)) return
+                val intent = crownEvents.processProtectedResult(match.eventId, creditRules, requirements, crownCredits) ?: return
+                val provider = try {
+                    plugin.server.servicesManager.load(CrownFirstAwardV1::class.java)
+                } catch (_: NoClassDefFoundError) { null }
+                if (provider == null) {
+                    plugin.logger.warning("First Crown award " + intent.match + " needs a configured LoreItems first-award provider.")
+                    return
+                }
+                provider.stageVerifiedWinner(intent.match, intent.winner).whenComplete { staged, error ->
+                    if (error != null || staged != true) plugin.logger.log(java.util.logging.Level.WARNING,
+                        "First Crown award " + intent.match + " requires custody review.", error)
+                }
             }
         }
     }
+
+    private val crown = if (crownEnabled) CrownModule() else null
+
     private val progressionClaims = net.badgersmc.ek.infrastructure.bukkit.ProgressionClaims(plugin,progressionStore,vaultEconomy)
 
     fun refreshRewardReadiness() {
@@ -324,17 +335,21 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         stats = statsRepository,
         protectionStore = net.badgersmc.ek.infrastructure.persistence.SqlRewardProtectionStore(dataSource).also { it.init() },
         legacyRewards = net.badgersmc.ek.infrastructure.persistence.SqlLegacyRewardJournal(dataSource).also { it.init() },
-        progressionSink = matchCompletion,
-        bindScheduledMatch = { queued, match ->
-            queued.occurrenceId?.let { id -> crownRecovery.canStart(id) && crownEvents.bindScheduledMatch(id, queued.arenaId,
-                queued.scheduledAt, queued.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO, match) } ?: true
+        progressionSink = crown?.matchCompletion ?: progressionStore,
+        bindScheduledMatch = crown?.let { module ->
+            { queued, match ->
+                queued.occurrenceId?.let { id -> module.crownRecovery.canStart(id) && module.crownEvents.bindScheduledMatch(id, queued.arenaId,
+                    queued.scheduledAt, queued.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO, match) } ?: true
+            }
         },
-        acknowledgeDiscarded = { queued ->
-            queued.occurrenceId?.let { id ->
-                crownEvents.acknowledgeDiscard(id,queued.arenaId,queued.scheduledAt,queued.activationId).also { acknowledged ->
-                    if (acknowledged) crownRecovery.retireEmptyBindings()
-                }
-            } ?: true
+        acknowledgeDiscarded = crown?.let { module ->
+            { queued ->
+                queued.occurrenceId?.let { id ->
+                    module.crownEvents.acknowledgeDiscard(id,queued.arenaId,queued.scheduledAt,queued.activationId).also { acknowledged ->
+                        if (acknowledged) module.crownRecovery.retireEmptyBindings()
+                    }
+                } ?: true
+            }
         },
         progressionPolicy = progressionSettings::policy,
         rewardedStartIssues = ::rewardedStartIssues,
@@ -357,7 +372,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         eventTerminated = restrictionService::clearEvent,
         lifecycleSink = {
             if(it.lifecycle==net.badgersmc.ek.api.KothLifecycle.CANCELLED ||
-                (it.lifecycle==net.badgersmc.ek.api.KothLifecycle.COMPLETED && it.snapshot.winner==null)) crownRecovery.cancelled(it.snapshot.eventId)
+                (it.lifecycle==net.badgersmc.ek.api.KothLifecycle.COMPLETED && it.snapshot.winner==null)) crown?.crownRecovery?.cancelled(it.snapshot.eventId)
             plugin.server.pluginManager.callEvent(it)
         },
         arenasOverlap = overlap@ { a, b ->
@@ -463,35 +478,39 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
             val discord = config().discord
             discord.preStartPingMinutes.takeIf { discord.enabled } ?: 0
         },
-        announceCrownFinal = { slot ->
-            crownRecovery.announce(slot.id,slot.arenaId,slot.instant,slot.teamMode==net.badgersmc.ek.domain.TeamMode.SOLO) { key, values ->
-                broadcastCrown(key, values)
-            }
-            val quest = plugin.config.getConfigurationSection("crown-quest")
-            if (quest?.getBoolean("enabled") == true && quest.getString("first-final-occurrence") == slot.id &&
-                slot.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO) {
-                val revision = quest.getString("revision").orEmpty()
-                if (revision.matches(Regex("[a-zA-Z0-9_.-]{1,64}"))) {
-                    val final = net.badgersmc.ek.infrastructure.persistence.CrownOccurrence(slot.id, slot.arenaId, slot.instant,
-                        net.badgersmc.ek.domain.CrownEventPurpose.FIRST_CROWN_FINAL, revision)
-                    val result = crownEvents.plan(final)
-                    if (result != net.badgersmc.ek.infrastructure.persistence.CrownOccurrenceWrite.CONFLICT &&
-                        crownEvents.read(slot.id) == final) {
-                        broadcastCrown("crown.announce-first", listOf("arena" to slot.arenaId, "command" to "/ekoth crown accept-helmet-loss ${slot.id} $revision"))
+        announceCrownFinal = crown?.let { module ->
+            { slot ->
+                module.crownRecovery.announce(slot.id,slot.arenaId,slot.instant,slot.teamMode==net.badgersmc.ek.domain.TeamMode.SOLO) { key, values ->
+                    broadcastCrown(key, values)
+                }
+                val quest = plugin.config.getConfigurationSection("crown-quest")
+                if (quest?.getBoolean("enabled") == true && quest.getString("first-final-occurrence") == slot.id &&
+                    slot.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO) {
+                    val revision = quest.getString("revision").orEmpty()
+                    if (revision.matches(Regex("[a-zA-Z0-9_.-]{1,64}"))) {
+                        val final = net.badgersmc.ek.infrastructure.persistence.CrownOccurrence(slot.id, slot.arenaId, slot.instant,
+                            net.badgersmc.ek.domain.CrownEventPurpose.FIRST_CROWN_FINAL, revision)
+                        val result = module.crownEvents.plan(final)
+                        if (result != net.badgersmc.ek.infrastructure.persistence.CrownOccurrenceWrite.CONFLICT &&
+                            module.crownEvents.read(slot.id) == final) {
+                            broadcastCrown("crown.announce-first", listOf("arena" to slot.arenaId, "command" to "/ekoth crown accept-helmet-loss ${slot.id} $revision"))
+                        }
                     }
                 }
             }
-        },
+        } ?: {},
         discordWarningSink = { arenaId, minutes -> discordWebhook.sendPreStart(arenas()[arenaId]?.name ?: arenaId, minutes) },
     )
 
     init {
-        // Queue lock -> store lock matches the order used by persistQueue and claim checks.
-        crownRecovery.missedOccurrenceGate = { slot ->
-            kothService.withQueueEvidence { live ->
-                val decision = net.badgersmc.ek.application.MissedOccurrencePolicy.assess(
-                    slot.occurrenceId, slot.scheduledAt, clock.instant(), operationalState.verifiedSnapshot(), live)
-                decision to (decision == net.badgersmc.ek.application.MissedOccurrenceDecision.MISSED && crownEvents.cancelMissed(slot))
+        crown?.let { module ->
+            // Queue lock -> store lock matches the order used by persistQueue and claim checks.
+            module.crownRecovery.missedOccurrenceGate = { slot ->
+                kothService.withQueueEvidence { live ->
+                    val decision = net.badgersmc.ek.application.MissedOccurrencePolicy.assess(
+                        slot.occurrenceId, slot.scheduledAt, clock.instant(), operationalState.verifiedSnapshot(), live)
+                    decision to (decision == net.badgersmc.ek.application.MissedOccurrenceDecision.MISSED && module.crownEvents.cancelMissed(slot))
+                }
             }
         }
     }
@@ -545,13 +564,15 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     }
 
     val kothCommand = KothCommand(
-        acceptCrownSacrifice = crownEvents::acceptHelmetSacrifice,
-        acceptCrownBinding = crownEvents::acceptRecoveryBinding,
-        openCrownFinals = { kind ->
-            val purpose = if (kind == "binding") net.badgersmc.ek.domain.CrownEventPurpose.RECOVERY_CROWN_FINAL else net.badgersmc.ek.domain.CrownEventPurpose.FIRST_CROWN_FINAL
-            crownEvents.listOpenPage(null, 200).occurrences
-                .filter { it.state == net.badgersmc.ek.infrastructure.persistence.CrownOccurrenceState.PLANNED && it.purpose == purpose }
-                .associate { it.occurrenceId to it.policyRevision }
+        acceptCrownSacrifice = { id, revision, player -> crown?.crownEvents?.acceptHelmetSacrifice(id, revision, player) == true },
+        acceptCrownBinding = { id, revision, player -> crown?.crownEvents?.acceptRecoveryBinding(id, revision, player) == true },
+        openCrownFinals = crown?.let { module ->
+            { kind ->
+                val purpose = if (kind == "binding") net.badgersmc.ek.domain.CrownEventPurpose.RECOVERY_CROWN_FINAL else net.badgersmc.ek.domain.CrownEventPurpose.FIRST_CROWN_FINAL
+                module.crownEvents.listOpenPage(null, 200).occurrences
+                    .filter { it.state == net.badgersmc.ek.infrastructure.persistence.CrownOccurrenceState.PLANNED && it.purpose == purpose }
+                    .associate { it.occurrenceId to it.policyRevision }
+            }
         },
         plugin = plugin,
         cfgLoader = { config() },
@@ -805,7 +826,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     fun shutdown() {
         arenaBuildService.shutdown()
         hologramService.shutdown()
-        crownRecovery.close()
+        crown?.crownRecovery?.close()
         arenaSetupController.shutdown()
         staffSettingsController.shutdown()
         scheduleService.flush()

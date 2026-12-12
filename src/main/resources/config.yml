@@ -404,8 +404,9 @@ leaderboards:
   # Recognition only: the first guild and solo winners are pinned to their respective lifetime boards.
   server-firsts: false
 
-# Crown progress starts at cutover (an ISO-8601 UTC instant). Set positive
-# targets and a revision before enabling. A final also requires player consent.
+# Unreleased preview: both Crown sections are inert even if changed to enabled.
+# Future activation requires a separately reviewed build and complete provider verification.
+# Crown progress starts at cutover (an ISO-8601 UTC instant); finals also require consent.
 crown-quest:
   enabled: false
   revision: ""
