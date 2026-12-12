@@ -15,7 +15,8 @@ options:
     z: 0.5
 
 function kothExampleOpeningTick():
-    if {@deadline} <= 0:
+    set {_deadline} to {@deadline}
+    if {_deadline} <= 0:
         stop
     set {_world} to world "{@world-name}"
     if {_world} is not set:
@@ -23,7 +24,7 @@ function kothExampleOpeningTick():
     set {_spot} to location at {@x}, {@y}, {@z} in {_world}
     if chunk at {_spot} is not loaded:
         stop
-    set {_seconds} to ceil({@deadline} - unix timestamp of now)
+    set {_seconds} to ceil({_deadline} - unix timestamp of now)
     loop text displays in radius 1 around {_spot}:
         if scoreboard tags of loop-entity contains "{@display-tag}":
             set {_display} to loop-entity
