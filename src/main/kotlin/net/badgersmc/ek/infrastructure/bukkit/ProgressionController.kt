@@ -165,7 +165,7 @@ class ProgressionController(
                 }
                 val progress=store.progress(player.uniqueId)
                 add(MenuEntry(Material.EXPERIENCE_BOTTLE,Component.text("Challenge progress",MenuStyle.GOLD),
-                    (progress?.map { line(MenuStyle.label(it.key),"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
+                    (progress?.map { line(LegacyCrownClaimPolicy.displayName(it.key) { MenuStyle.label(it.key) },"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
             }
             "history" -> store.history(100).forEach { m ->
                 add(MenuEntry(if(m.winner==null) Material.GRAY_DYE else Material.LIME_DYE,
@@ -185,7 +185,7 @@ class ProgressionController(
                     c.detail.takeIf { it.isNotBlank() }?.let(::text),
                     hint(when { c.kind=="CHOICE" && pending -> "Click to choose a package"; pending -> "Click to claim"; else -> "Click to check delivery" })),
                     glow=pending)) {
-                    if(c.kind=="CHOICE" && pending) choose(player,c)
+                    if(c.kind=="CHOICE" && pending) choose(player,c,0,index)
                     else { player.sendMessage(claims.redeem(player.uniqueId,c.id)); open(player,"claims",index) }
                 }
             }
@@ -198,7 +198,7 @@ class ProgressionController(
                     val percent=progress?.get(rule.id)
                     val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
-                        Component.text(bundle?.title ?: MenuStyle.label(rule.id),MenuStyle.GOLD),listOfNotNull(
+                        Component.text(LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: MenuStyle.label(rule.id) },MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
@@ -222,31 +222,78 @@ class ProgressionController(
             else -> entry(Material.LIGHT_GRAY_DYE,"Nothing here yet",listOf(text("Ask staff if this feature is still being set up.")))
         }
         val title=when(page) { "home" -> "KOTH"; "claims" -> "Your KOTH rewards"; "results" -> "Your match results"; "history" -> "Match history"; else -> "KOTH challenges" }
+        if (page != "home" && page != "history") {
+            rewardsMenu(player, title, entries, actions, index,
+                { open(player, page, it) }, { open(player, "home") }, "Back to KOTH")
+            return
+        }
         menu(player,title,page=="history",entries,actions,index,
             { open(player,page,it) }, { if(page=="home") player.closeInventory() else open(player,"home") },
             if(page=="home") "Close" else "Back")
     }
-    private fun choose(player:Player,c:ProgressionClaim) {
+    private fun choose(player:Player,c:ProgressionClaim,index:Int,claimsPage:Int) {
         val options=store.options(c.id,player.uniqueId)
-        menu(player,"Choose a reward package",false,options.map { MenuEntry(Material.CHEST,Component.text(it,MenuStyle.GOLD),listOf(
+        rewardsMenu(player,"Choose a reward package",options.map { MenuEntry(Material.CHEST,Component.text(it,MenuStyle.GOLD),listOf(
                 text("An equal share of this event's reward pool."),Component.text("You can't change this later.",MenuStyle.CORAL),hint("Click to choose"))) },
-            options.indices.associateWith { i -> { confirmChoice(player,c,options[i]) } },0,{}, { open(player,"claims") },"Back")
+            options.indices.associateWith { i -> { confirmChoice(player,c,options[i],index,claimsPage) } },
+            index, { choose(player,c,it,claimsPage) }, { open(player,"claims",claimsPage) },"Back to your rewards")
     }
     /** A permanent choice gets its own yes/no screen. */
-    private fun confirmChoice(player:Player,c:ProgressionClaim,option:String) {
+    private fun confirmChoice(player:Player,c:ProgressionClaim,option:String,index:Int,claimsPage:Int) {
         val actions=mapOf<Int,()->Unit>(
             CONFIRM_SLOT to {
                 val chosen=store.choose(c.id,player.uniqueId,option)
                 player.sendMessage(Component.text(if(chosen) "Package selected." else "That package is no longer available.",if(chosen) MenuStyle.GOLD else MenuStyle.CORAL))
-                open(player,"claims")
+                open(player,"claims",claimsPage)
             },
-            BACK_SLOT to { choose(player,c) })
+            BACK_SLOT to { choose(player,c,index,claimsPage) })
         val holder=ProgressionMenu(player.uniqueId,false,actions)
         holder.backing=Bukkit.createInventory(holder,27,MenuStyle.title("Choose $option?"))
         holder.backing.setItem(CONFIRM_SLOT,MenuStyle.item(Material.LIME_CONCRETE,Component.text("Choose $option",MenuStyle.GOLD),listOf(Component.text("This can't be changed later.",MenuStyle.CORAL))))
         holder.backing.setItem(BACK_SLOT,MenuStyle.item(Material.RED_CONCRETE,Component.text("Go back",MenuStyle.CORAL),listOf(text("Pick a different package."))))
         MenuStyle.fill(holder.backing)
         player.openInventory(holder.backing)
+    }
+    /** Rewards use the production 21-slot frame. The classic seven-button home and staff history stay compact. */
+    private fun rewardsMenu(
+        player: Player, title: String, entries: List<MenuEntry>, allActions: Map<Int, () -> Unit>,
+        index: Int, next: (Int) -> Unit, back: () -> Unit, backName: String,
+    ) {
+        val pages = ProgressionLayout.pages(entries.size)
+        val page = ProgressionLayout.page(index, entries.size)
+        val visible = entries.drop(page * ProgressionLayout.slots.size).take(ProgressionLayout.slots.size)
+        val actions = ProgressionLayout.actions(allActions, page, entries.size).toMutableMap()
+        actions[45] = back
+        if (page > 0) actions[47] = { next(page - 1) }
+        if (page + 1 < pages) actions[51] = { next(page + 1) }
+        actions[53] = { player.closeInventory() }
+        fun tagsReady() = Bukkit.getPluginManager().getPlugin("EnthusiaTags")?.isEnabled == true
+        if (tagsReady()) {
+            actions[46] = { if (tagsReady()) player.performCommand("tags") }
+            actions[52] = { if (tagsReady()) player.performCommand("rewards") }
+        }
+        val holder = ProgressionMenu(player.uniqueId, false, actions)
+        val inventory = Bukkit.createInventory(holder, 54, MenuStyle.title(title))
+        holder.backing = inventory
+        fun button(slot: Int, icon: Material, name: String, lore: List<Component> = emptyList()) {
+            inventory.setItem(slot, MenuStyle.item(icon, Component.text(name, MenuStyle.GOLD), lore))
+        }
+        button(4, Material.BOOK, title, listOf(text("Your KOTH progress and rewards.")))
+        button(10, Material.KNOWLEDGE_BOOK, "Advancements", listOf(
+            text("Open Minecraft Advancements (default L)."),
+            text("Look for the KOTH tab when enabled.")))
+        visible.forEachIndexed { offset, e ->
+            inventory.setItem(ProgressionLayout.slots[offset], MenuStyle.item(e.icon, e.name, e.lore, e.glow))
+        }
+        button(45, Material.ARROW, backName)
+        if (46 in actions) button(46, Material.NAME_TAG, "Tags")
+        if (47 in actions) button(47, Material.ARROW, "Previous page")
+        button(49, Material.PAPER, "Page ${page + 1} / $pages")
+        if (51 in actions) button(51, Material.ARROW, "Next page")
+        if (52 in actions) button(52, Material.CHEST, "Rewards")
+        inventory.setItem(53, MenuStyle.item(Material.BARRIER, Component.text("Close", MenuStyle.CORAL)))
+        MenuStyle.fill(inventory)
+        player.openInventory(inventory)
     }
     /** Entries sit inside a one-slot border, seven to a row, with a footer row for page controls. */
     private fun menu(player:Player,title:String,staff:Boolean,entries:List<MenuEntry>,allActions:Map<Int,()->Unit>,index:Int,next:(Int)->Unit,back:()->Unit,backName:String) {

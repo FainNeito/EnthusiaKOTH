@@ -66,3 +66,9 @@ Evidence: priorities-verification.md, arena-setup-verification.md, expansion-ver
 - [ ] Merge companion LoreItems definition query into its authoritative main and verify the later installed runtime before enabling item readiness. Unsupported providers block starts without creating a probe item.
 - [ ] TEST calibration: contest boundaries, holds/restart/review permissions, budgets across allied aliases/UTC rollover, renamed/copied/displaced hills, delayed preflight failure/refunds and Java/Bedrock result menus. No server testing performed here.
 - [x] Update network PR #171 to merged integrity source and verify public/local combined build at `2708f8f`. Follow-up readiness pin/head checks and maintainer merge remain separate gates.
+
+## FORMAT-001: reachable progression rewards
+
+Use the 21-entry Rewards frame for challenges, claims, package choices and results. Keep the classic seven-button KOTH home, staff history and the permanent-choice confirmation. The body and callbacks share the same clamped page. Navigation must never select a package or substitute a different owner's claim.
+
+Verification: ProgressionLayoutTest checks the reserved slots. ProgressionPackagePagingTest enters through the claims command, turns pages, cancels and returns to the second page, then selects package 23 only at confirmation. ArenaStartAccessTest retains the classic home and staff-only routes. ProgressionMenuInteractionTest rechecks ownership, top inventory and permissions on the next tick. No new command, data migration or award.
