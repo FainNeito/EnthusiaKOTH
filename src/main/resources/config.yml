@@ -135,6 +135,15 @@ schedule:
     - "00:00"
     - "08:00"
     - "16:00"
+  # Optional exclusive calendar. When enabled, these local times supersede schedule.times,
+  # all per-arena schedules and blitz.start-times. See docs/weekly-rotation.md before opting in.
+  weekly:
+    enabled: false
+    normal-from: ""
+    blitz-from: ""
+    times: []
+    normal-arenas: []
+    allow-moving: false
   # Blitz: short KOTH rounds back to back, each in the next arena of the rotation.
   # Rounds start at fixed slots (start + round x (round-seconds + break-seconds)), so a round
   # that is captured early still waits for its slot. Only the first round gets the pre-start warning.

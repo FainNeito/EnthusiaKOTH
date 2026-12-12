@@ -1056,6 +1056,7 @@ class KothService(
         if (!checkRewardedStart(arena, kind)) return false
         val cfg = cfgLoader()
         if (!cfg.locks.state.allows(kind)) return false
+        if (cfg.schedule.weekly?.permits(arena.id, arena.family) == false) return false
         val now = clock.instant()
         val start = now.plusSeconds(delaySeconds.coerceAtLeast(0).toLong())
         val live = start.plusSeconds(warmupFor(arena))
@@ -1124,19 +1125,25 @@ class KothService(
             while (true) {
                 val next = eventQueue.firstOrNull() ?: return
                 val arena = arenaResolver(next.arenaId)
+                val snapshot = if (next.state != QueuedEventState.COMPLETED && next.startSource == EventKind.SCHEDULED)
+                    cfgLoader() else null
+                if (snapshot != null && fenced(next, clock.instant(), arena, snapshot)) {
+                    if (eventQueue.firstOrNull() == next) return
+                    continue
+                }
                 if (next.state != QueuedEventState.COMPLETED && arena != null && conflicts(arena)) return
                 val before = next
                 when (next.state) {
                     QueuedEventState.COMPLETED -> if (!compactCompleted(next)) return
-                    QueuedEventState.ACTIVATING -> resumeActivating(next)
-                    QueuedEventState.READY -> processReady(next)
+                    QueuedEventState.ACTIVATING -> resumeActivating(next, snapshot)
+                    QueuedEventState.READY -> processReady(next, snapshot)
                 }
                 if (eventQueue.firstOrNull() == before || eventQueue.firstOrNull()?.arenaId == before.arenaId) return
             }
         } finally { processingQueue = false }
     }
 
-    private fun processReady(next: QueuedEvent) {
+    private fun processReady(next: QueuedEvent, snapshot: EnthusiaKothConfig?) {
         val now = clock.instant()
         if (now.isBefore(next.nextAttemptAt)) return
         if (!scheduledClaimAllowsActivation(next)) return
@@ -1151,7 +1158,8 @@ class KothService(
             removeInvalidQueued(next)
             return
         }
-        if (!cfgLoader().locks.state.allows(next.startSource)) {
+        val cfg = snapshot ?: cfgLoader()
+        if (!cfg.locks.state.allows(next.startSource)) {
             eventQueue[0] = retryLater(next, now)
             if (!persistQueue()) {
                 logger("Failed to persist retry timing for queued KOTH '${next.arenaId}'; the prior durable READY state is still recoverable", null)
@@ -1185,7 +1193,18 @@ class KothService(
         return !now.isBefore(next.scheduledAt.plusSeconds(cfgLoader().schedule.blitz.slotSeconds))
     }
 
-    private fun resumeActivating(next: QueuedEvent) {
+    private fun fenced(next: QueuedEvent, now: Instant, arena: KothArena?, cfg: EnthusiaKothConfig): Boolean {
+        if (next.startSource != EventKind.SCHEDULED) return false
+        if (cfg.schedule.weekly == null && next.occurrenceId?.startsWith("weekly:") != true) return false
+        if (now < next.scheduledAt) return true
+        val item = ScheduledOccurrence(next.occurrenceId.orEmpty(), next.arenaId, next.scheduledAt, next.teamMode)
+        if (WeeklyCalendar.admits(cfg, item, now) && (arena == null || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
+        logger("Skipping fenced KOTH slot ${next.occurrenceId} at ${next.scheduledAt}", null)
+        removeInvalidQueued(next)
+        return true
+    }
+
+    private fun resumeActivating(next: QueuedEvent, snapshot: EnthusiaKothConfig?) {
         val now = clock.instant()
         if (!scheduledClaimAllowsActivation(next)) return
         val arena = arenaResolver(next.arenaId)
@@ -1193,7 +1212,8 @@ class KothService(
             removeInvalidQueued(next)
             return
         }
-        if (!cfgLoader().locks.state.allows(next.startSource) || next.activationId == null) {
+        val cfg = snapshot ?: cfgLoader()
+        if (!cfg.locks.state.allows(next.startSource) || next.activationId == null) {
             retryActivation(next, now)
             return
         }
@@ -1212,11 +1232,16 @@ class KothService(
         val activationId = next.activationId ?: return false
         val now = clock.instant()
         val live = now.plusSeconds(warmupFor(arena))
+        // A delayed exclusive Blitz round may use only the remainder of its fixed play window.
+        val end = if (cfg.schedule.weekly != null && blitzRound != null)
+            next.scheduledAt.plusSeconds(arena.durationSeconds.toLong())
+        else live.plusSeconds(arena.durationSeconds.toLong())
+        if (live >= end) return false
         val event = KothEvent(
             id = activationId,
             arena = arena,
             startsAt = now,
-            endsAt = live.plusSeconds(arena.durationSeconds.toLong()),
+            endsAt = end,
             liveAt = live,
             state = EventState.ACTIVE,
             teamMode = if (arena.ignoreFactions) TeamMode.SOLO else next.teamMode,

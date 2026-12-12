@@ -94,7 +94,14 @@ data class FairnessConfig(
 )
 
 data class ManualStartConfig(val enabled: Boolean = true, val basicCost: Double = 0.0, val advancedCost: Double = 0.0, val delaySeconds: Int = 0)
-data class ScheduleConfig(val enabled: Boolean = false, val zone: ZoneId = ZoneId.of("America/New_York"), val preStartWarningSeconds: Int = 300, val times: List<String> = listOf("00:00", "08:00", "16:00"), val blitz: BlitzConfig = BlitzConfig())
+data class ScheduleConfig(
+    val enabled: Boolean = false,
+    val zone: ZoneId = ZoneId.of("America/New_York"),
+    val preStartWarningSeconds: Int = 300,
+    val times: List<String> = listOf("00:00", "08:00", "16:00"),
+    val blitz: BlitzConfig = BlitzConfig(),
+    val weekly: WeeklySchedule? = null,
+)
 
 /**
  * A blitz chains short KOTH rounds back to back, each in a different arena, starting at fixed times on chosen days.

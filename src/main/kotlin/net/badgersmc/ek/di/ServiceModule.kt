@@ -1,6 +1,7 @@
 package net.badgersmc.ek.di
 
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
+import net.badgersmc.ek.infrastructure.i18n.nextBlitzVenue
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.registerKothTags
 import com.zaxxer.hikari.HikariConfig
@@ -328,7 +329,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         val next = scheduleService.blitzRounds(round).getOrNull(round.round)
         val message = if (round.isLast || next == null) langService.arenaMsg("blitz.final_round", "arena" to arena, "rounds" to round.rounds.toString())
         else langService.arenaMsg("blitz.round", "arena" to arena, "round" to round.round.toString(), "rounds" to round.rounds.toString(),
-            "next" to (arenas()[next.arenaId]?.name ?: next.arenaId).arenaComponent(),
+            "next" to nextBlitzVenue(next.arenaId, arenas()[next.arenaId], config()),
             "time" to formatSeconds(java.time.Duration.between(clock.instant(), next.instant).seconds.coerceAtLeast(0)))
         Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
     }

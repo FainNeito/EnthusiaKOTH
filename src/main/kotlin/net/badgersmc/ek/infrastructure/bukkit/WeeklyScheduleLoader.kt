@@ -1,0 +1,77 @@
+package net.badgersmc.ek.infrastructure.bukkit
+
+import net.badgersmc.ek.config.WeeklySchedule
+import org.bukkit.configuration.file.FileConfiguration
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+/** Strict only when opted in; never fall back to the additive calendar on a malformed weekly profile. */
+internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySchedule? {
+    val section = "schedule.weekly"
+    if (!config.contains(section)) return null
+    require(config.isConfigurationSection(section) && config.isBoolean("$section.enabled")) {
+        "$section.enabled must be true or false"
+    }
+    if (!config.getBoolean("$section.enabled")) return null
+    require(config.getBoolean("schedule.blitz.enabled")) { "Weekly rotation requires schedule.blitz.enabled" }
+    require(config.getString("general.timezone")?.trim()?.let { ZoneId.of(it) } == zone) {
+        "Weekly rotation requires an explicit, valid general.timezone"
+    }
+    fun entries(path: String): List<String> {
+        val list = config.getList(path).orEmpty()
+        require(list.isNotEmpty() && list.all { it is String && it.isNotBlank() }) {
+            "$path must list explicit values; wildcard rotation is not supported"
+        }
+        val clean = list.map { it.toString().trim() }
+        require(clean.toSet().size == clean.size) { "Duplicate entries in $path" }
+        return clean
+    }
+    val days = entries("schedule.blitz.days").map { DayOfWeek.valueOf(it.uppercase()) }.toSet()
+    val times = entries("$section.times").map {
+        require(it.matches(Regex("""\d{2}:\d{2}"""))) { "$section.times must use quoted HH:mm" }
+        LocalTime.parse(it)
+    }.sorted()
+    fun cutoff(key: String): Instant {
+        val raw = requireNotNull(config.getString("$section.$key")) { "Missing $section.$key" }
+        val wall = LocalDateTime.parse(raw.trim())
+        require(wall.toLocalTime() in times) { "$key must coincide with a weekly slot" }
+        val offset = requireNotNull(zone.rules.getValidOffsets(wall).singleOrNull()) { "$key is a missing or ambiguous local time" }
+        return wall.toInstant(offset)
+    }
+    val normal = cutoff("normal-from")
+    val blitz = cutoff("blitz-from")
+    require(normal < blitz && blitz.atZone(zone).dayOfWeek in days) {
+        "blitz-from must be later than normal-from and land on a selected Blitz day"
+    }
+    val moving = "$section.allow-moving"
+    require(!config.contains(moving) || config.isBoolean(moving)) { "$moving must be true or false" }
+    val profile = WeeklySchedule(normal, blitz, times, entries("$section.normal-arenas"), config.getBoolean(moving))
+    val arenas = ArenaConfigLoader.load(config)
+    val rotation = entries("schedule.blitz.arenas")
+    (profile.normalArenas + rotation).forEach { id ->
+        val arena = arenas[id]
+        require(arena != null && arena.enabled && profile.permits(id, arena.family)) {
+            "Weekly roster arena '$id' is missing, disabled or held"
+        }
+    }
+    val locations = rotation.map { id ->
+        val venue = arenas.getValue(id)
+        val center = venue.center
+        require(venue.world.isNotBlank() && center.x.isFinite() && center.y.isFinite() && center.z.isFinite()) {
+            "Blitz arena '$id' must have a valid world and center"
+        }
+        venue.world to listOf(center.x, center.y, center.z).map { kotlin.math.floor(it).toInt() }
+    }
+    require(locations.toSet().size == locations.size) { "Different Blitz arena IDs must use different capture locations" }
+    val seconds = config.getInt("schedule.blitz.round-seconds", 300).coerceIn(30, 7200).toLong() +
+        config.getInt("schedule.blitz.break-seconds", 60).coerceIn(0, 3600)
+    val span = seconds * config.getInt("schedule.blitz.rounds", 4).coerceIn(1, 48)
+    times.forEachIndexed { index, time ->
+        val end = times.getOrNull(index + 1)?.toSecondOfDay() ?: 86400
+        require(time.toSecondOfDay() + span <= end) { "Blitz would overlap another slot or local midnight" }
+    }
+    return profile
+}

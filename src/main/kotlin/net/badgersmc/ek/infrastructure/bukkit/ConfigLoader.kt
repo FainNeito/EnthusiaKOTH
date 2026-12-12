@@ -170,12 +170,13 @@ private object ManualStartConfigLoader {
     )
 }
 
-private object ScheduleConfigLoader {
+internal object ScheduleConfigLoader {
     fun load(config: FileConfiguration, zone: ZoneId) = net.badgersmc.ek.config.ScheduleConfig(
         enabled = boolean(config, "schedule.enabled", false),
         zone = zone,
         preStartWarningSeconds = integer(config, "schedule.pre-start-warning-seconds", 300).coerceAtLeast(0),
         times = strings(config, "schedule.times"),
+        weekly = weeklySchedule(config, zone),
         blitz = net.badgersmc.ek.config.BlitzConfig(
             enabled = boolean(config, "schedule.blitz.enabled", false),
             days = if (config.contains("schedule.blitz.days")) strings(config, "schedule.blitz.days").mapNotNull { day ->

@@ -28,6 +28,10 @@ private data class StoredScheduleClaim(
     val teamMode: TeamMode? = null,
 )
 
+private fun Map<String, StoredScheduleClaim>.hasPriorStart(at: Instant, arena: String, mode: TeamMode) =
+    any { (key, claim) -> (key.startsWith("start:arena:") || key.startsWith("start:legacy:")) &&
+        claim.occurrence == at && claim.arenaId == arena && claim.teamMode == mode }
+
 interface ScheduleStateStore {
     fun lastEvaluation(): Instant?
     fun setLastEvaluation(value: Instant)
@@ -39,6 +43,8 @@ interface ScheduleStateStore {
     ): Boolean
     fun claimStatus(key: String): ScheduleClaimStatus?
     fun pendingClaims(prefix: String = ""): Map<String, PendingScheduleClaim>
+    /** Older regular claims keep their identity across opt-in, even after their queue row has compacted. */
+    fun priorRegularStart(instant: Instant, arenaId: String, teamMode: TeamMode): Boolean = false
     fun commit(key: String): Boolean
     fun release(key: String): Boolean
     fun prune(before: Instant, protectedKeys: Set<String> = emptySet())
@@ -65,6 +71,9 @@ class InMemoryScheduleStateStore : ScheduleStateStore {
         claims[key] = StoredScheduleClaim(occurrence, ScheduleClaimStatus.PENDING, arenaId, teamMode)
         true
     }
+
+    @Synchronized override fun priorRegularStart(instant: Instant, arenaId: String, teamMode: TeamMode) =
+        claims.hasPriorStart(instant, arenaId, teamMode)
 
     @Synchronized override fun claimStatus(key: String): ScheduleClaimStatus? = claims[key]?.status
 
@@ -188,6 +197,11 @@ class FileOperationalStateStore(
             logger("Failed to persist KOTH occurrence claim '$key'", it)
             false
         }
+    }
+
+    @Synchronized override fun priorRegularStart(instant: Instant, arenaId: String, teamMode: TeamMode): Boolean {
+        ensureScheduleLoaded()
+        return claims.hasPriorStart(instant, arenaId, teamMode)
     }
 
     @Synchronized override fun claimStatus(key: String): ScheduleClaimStatus? {

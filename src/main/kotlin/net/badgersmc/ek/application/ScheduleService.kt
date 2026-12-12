@@ -119,6 +119,12 @@ class ScheduleService(
 
         var retryCursor: Instant? = null
         due.forEach { occurrence ->
+            if (!WeeklyCalendar.admits(cfg, occurrence, now)) {
+                if (invalidLogged.add("fenced:${occurrence.id}")) {
+                    logger("KOTH scheduled occurrence '${occurrence.id}' does not own this weekly slot; skipped")
+                }
+                return@forEach
+            }
             val arena = loaded[occurrence.arenaId]
             if (arena == null) {
                 // A late world is not a failed queue write. Persist the original slot once and keep the
@@ -168,6 +174,7 @@ class ScheduleService(
         val occurrence = ScheduledOccurrence(key.removePrefix(WAIT_WORLD), arenaId, row.occurrence, row.teamMode ?: return@mapNotNull null)
         when {
             cfg.arenas[arenaId]?.enabled != true || worldWaitExpired(occurrence, now, cfg) ||
+                (occurrence.instant <= now && !WeeklyCalendar.admits(cfg, occurrence, now)) ||
                 stateStore.claimStatus("start:${occurrence.id}") == ScheduleClaimStatus.COMMITTED -> {
                 stateStore.release(key)
                 null
@@ -179,6 +186,10 @@ class ScheduleService(
 
     /** True when no evaluation-cursor retry is required; the start: row is the queue's activation fence. */
     private fun handOff(occurrence: ScheduledOccurrence, arena: KothArena): Boolean {
+        // Preserve the original durable normal handoff across opt-in. Do not claim it twice under a new ID.
+        if (occurrence.id.startsWith("weekly:") && BlitzRound.parse(occurrence.id) == null &&
+            cfgLoader().schedule.weekly?.let { occurrence.instant < it.blitzFrom } == true &&
+            stateStore.priorRegularStart(occurrence.instant, occurrence.arenaId, occurrence.teamMode)) return true
         val claim = "start:${occurrence.id}"
         val status = stateStore.claimStatus(claim)
         val recoveringPending = status == ScheduleClaimStatus.PENDING
@@ -278,6 +289,7 @@ class ScheduleService(
     fun occurrencesForDate(date: LocalDate): List<ScheduledOccurrence> {
         val cfg = cfgLoader()
         if (!cfg.schedule.enabled) return emptyList()
+        if (cfg.schedule.weekly != null) return WeeklyCalendar.occurrences(cfg, date)
         val result = mutableListOf<ScheduledOccurrence>()
         val roster = scheduleRoster(cfg, arenas())
         addArenaOccurrences(date, cfg.schedule.zone, result, roster)
@@ -330,9 +342,13 @@ class ScheduleService(
         val roster = scheduleRoster(cfg, candidates)
         var date = startDate
         while (!date.isAfter(endDate)) {
-            addArenaOccurrences(date, zone, result, roster)
-            addLegacyOccurrences(date, zone, cfg, result, roster)
-            addBlitzOccurrences(date, zone, cfg, result, roster)
+            if (cfg.schedule.weekly != null) {
+                result += WeeklyCalendar.occurrences(cfg, date)
+            } else {
+                addArenaOccurrences(date, zone, result, roster)
+                addLegacyOccurrences(date, zone, cfg, result, roster)
+                addBlitzOccurrences(date, zone, cfg, result, roster)
+            }
             date = date.plusDays(1)
         }
         val warningSeconds = maxOf(
@@ -436,10 +452,7 @@ class ScheduleService(
     }
 
     private fun scheduledTeamMode(arena: ScheduleArena, date: LocalDate, index: Int, configured: String): TeamMode {
-        if (arena.ignoreFactions) return TeamMode.SOLO
-        if (arena.family.equals("conquest", ignoreCase = true)) return TeamMode.GUILD
-        val stableKey = "${date.toEpochDay()}:${arena.id}:$index:$configured"
-        return if (Math.floorMod(stableKey.hashCode(), 2) == 0) TeamMode.SOLO else TeamMode.GUILD
+        return scheduledMode(arena.id, arena.family, arena.ignoreFactions, date, index, configured)
     }
 
     private fun dailyOrder(date: LocalDate, available: Collection<ScheduleArena>): List<ScheduleArena> {
