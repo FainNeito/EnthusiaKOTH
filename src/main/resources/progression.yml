@@ -3,9 +3,13 @@ enabled: false
 # Fixed EVENT pool, divided among qualifying contributors. No legacy reward commands
 # run when enabled=true. Money uses cents (100 cents = one currency unit).
 # Optional, separate tag-only companion: keep enabled=false to retain the normal prize.
-# Requires verified reward protection, arena rotation and matching EnthusiaTags collection.
+# Requires verified reward protection, public KOTH matches and matching EnthusiaTags collection.
 # Do not activate on the manually started opener. See docs/cosmetic-track.md.
 cosmetic-track: false
+# DISTINCT keeps the existing 1/2/3-hill rules. SHARED pools protected public
+# wins across any eligible arena (one hill suffices). No change to other gates.
+# Applies only to the optional cosmetic track; no grants on reload or opt-in.
+cosmetic-arena-scope: DISTINCT
 pool-cents: 0
 package-units: 0
 contribution-percent: 10.0

@@ -12,6 +12,24 @@ import java.util.logging.Logger
 class CosmeticTrackSettingsTest {
     @TempDir lateinit var folder: File
 
+    @Test fun sharedNeedsAnExplicitOptInAndMisspellingsNeverLowerRequirements() {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns folder
+        every { plugin.logger } returns Logger.getAnonymousLogger()
+        val file = folder.resolve("progression.yml")
+        val config = checkNotNull(javaClass.getResourceAsStream("/progression.yml")).bufferedReader().use { it.readText() }
+        fun read(scope: String?, on: Boolean = true) = config
+            .replace("cosmetic-track: false", "cosmetic-track: $on")
+            .replace("cosmetic-arena-scope: DISTINCT", scope?.let { "cosmetic-arena-scope: $it" }.orEmpty())
+            .let { file.writeText(it); ProgressionSettings(plugin).policy() }
+        assertEquals(listOf(1, 2, 3), read(null).releaseChallenges.map { it.arenas })
+        assertEquals(listOf(1, 2, 3), read("DISTINCT").releaseChallenges.map { it.arenas })
+        assertEquals(listOf(1, 1, 1), read("shared").releaseChallenges.map { it.arenas })
+        assertFalse(read("SHARED", false).enabled)
+        assertFalse(read("SHARE").enabled)
+        assertFalse(read("true").enabled)
+    }
+
     @Test fun defaultsAreOffAndOptInDoesNotRewriteOrReplaceTheOriginalMode() {
         val plugin=mockk<JavaPlugin>()
         every { plugin.dataFolder } returns folder

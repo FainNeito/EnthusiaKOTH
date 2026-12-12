@@ -77,6 +77,15 @@ class ProtectedMatch(val config: RewardProtectionConfig, val mode: TeamMode, ros
         return TeamId(TeamMode.GUILD, original.single())
     }
 
+    /** Only a protected scorer from the winning guild. No present-day, allied, or whole-roster grants. */
+    internal fun honorContributors(winner: TeamId, scorers: Set<UUID>): Set<UUID> {
+        if (mode != TeamMode.GUILD || winner.mode != mode || !available || allianceChanged) return emptySet()
+        return scorers.filterTo(mutableSetOf()) { player ->
+            player != UUID(0L, 0L) && player !in invalidPlayers && player !in ineligibleAccounts &&
+                memberships[player]?.singleOrNull() == winner.id
+        }
+    }
+
     fun accountEligible(evidence: AccountEvidence?, now: Instant): Boolean = evidence != null &&
         evidence.firstSeen > Instant.EPOCH && !evidence.firstSeen.isAfter(now) &&
         !evidence.firstSeen.plusSeconds(config.minimumAccountAgeDays.toLong() * 86400).isAfter(now) &&

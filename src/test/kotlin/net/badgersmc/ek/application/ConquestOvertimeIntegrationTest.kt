@@ -135,6 +135,7 @@ class ConquestOvertimeIntegrationTest {
         verify(exactly = 0) {
             guilds.depositToVault(any(), any(), any())
             stats.recordWin(any(), any(), any(), any())
+            stats.recordRecognition(any(), any(), any())
         }
     }
 
@@ -442,12 +443,24 @@ class ConquestOvertimeIntegrationTest {
         val order = listOf(alice,bob,bob,cole)
         order.forEachIndexed { index,player ->
             officialRound(calendar,index+1,player,if (player == bob) alice else bob)
-            if (index < 3) assertNull(results.blitzPioneer.title)
+            if (index < 3) {
+                assertNull(results.blitzPioneer.title)
+                assertNull(results.advancementHonors().blitzPioneer)
+            }
         }
         assertEquals(4,results.allWins().values.sum())
         val winner = if (mode == TeamMode.GUILD) b else TeamId(mode,bob.uniqueId)
         val opener = if (mode == TeamMode.GUILD) a else TeamId(mode,alice.uniqueId)
         assertEquals(opener,results.serverFirst(mode)?.winner)
+        val earned = results.advancementHonors()
+        if (mode == TeamMode.GUILD) {
+            assertEquals(setOf(alice.uniqueId), earned.firstStandard)
+            assertNull(earned.firstVictor)
+        } else {
+            assertEquals(alice.uniqueId, earned.firstVictor)
+            assertNull(earned.firstStandard)
+        }
+        assertEquals(setOf(bob.uniqueId), earned.blitzPioneer)
         assertEquals(winner,results.blitzPioneer.title?.champion?.winner)
         assertEquals(2,results.blitzPioneer.title?.wins)
         assertEquals(4,history.count { it.lifecycle == KothLifecycle.COMPLETED && it.snapshot.winner != null })
@@ -465,6 +478,7 @@ class ConquestOvertimeIntegrationTest {
         assertTrue(service.forceEnd(announce = false))
         officialRound(calendar,4,bob,alice)
         assertNull(results.blitzPioneer.title)
+        assertNull(results.advancementHonors().blitzPioneer)
         assertEquals(1,results.allWins().values.sum())
         verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
     }

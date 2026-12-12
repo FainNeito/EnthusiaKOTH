@@ -18,13 +18,46 @@ class CosmeticTrackTest {
         assertFalse(ProgressionPolicy().enabled)
     }
 
+    @Test fun sharedChangesOnlyArenaVarietyAndKeepsAllOtherRequirementsAndPayoutGuards() {
+        val base = ProgressionPolicy()
+        val old = CosmeticTrack.optIn(base)
+        val shared = CosmeticTrack.optIn(base, CosmeticTrack.ArenaScope.SHARED)
+        assertEquals(old.releaseChallenges.map { it.copy(arenas=1) }, shared.releaseChallenges)
+        val winter = CosmeticTrack.Rotation(1,1,false)
+        assertTrue(shared.releaseChallenges.all { CosmeticTrack.availability(it, winter, true, false).startsWith("Win") })
+        assertThrows(IllegalArgumentException::class.java) { old.copy(challenges=shared.challenges).validate() }
+        assertThrows(IllegalArgumentException::class.java) { shared.copy(challenges=old.challenges).validate() }
+        assertThrows(IllegalArgumentException::class.java) { shared.copy(minimumScoringSeconds=119).validate() }
+        assertThrows(IllegalArgumentException::class.java) { shared.copy(minimumOppositionSeconds=119).validate() }
+        assertThrows(IllegalArgumentException::class.java) { shared.copy(contributionPercent=9.99).validate() }
+        assertThrows(IllegalArgumentException::class.java) { shared.copy(poolCents=100).validate() }
+        assertThrows(IllegalArgumentException::class.java) {
+            CosmeticTrack.optIn(base.copy(challenges=shared.challenges), CosmeticTrack.ArenaScope.SHARED)
+        }
+    }
+
     @Test fun messagesAreSeparateChoicesNotAdditionalClaims() {
         val contender = requireNotNull(CosmeticTrack.describes("koth_contender"))
-        assertEquals("Ember Sigil + Emberwake", contender.effects)
-        assertEquals("Kill message: Standard Breaker", contender.extra)
-        assertEquals("Kill message: Beneath the Ice",CosmeticTrack.describes("koth_veteran")!!.extra)
+        assertEquals("Ember Sigil", contender.finisher)
+        assertEquals("Emberwake", contender.secondary)
+        assertEquals("Kill message", contender.messageType)
+        assertEquals("Standard Breaker", contender.message)
+        assertEquals("Beneath the Ice",CosmeticTrack.describes("koth_veteran")!!.message)
         assertEquals(3,CosmeticTrack.bundles.size)
         assertNull(CosmeticTrack.describes("koth_sovereign_crown"))
+    }
+
+    @Test fun offUnavailableAndEmptySchedulesAreNotClaimsOfCurrentAvailability() {
+        val rule = CosmeticTrack.bundles.first().rule
+        val off = CosmeticTrack.rotation(mapOf("koth2" to 1), emptySet(), dynamic=false, automatic=false)
+        fun state(hills:CosmeticTrack.Rotation, protect:Boolean=true, earned:Boolean=false) =
+            CosmeticTrack.availability(rule, hills, protect, earned)
+        assertEquals("Scheduled starts off.", state(off))
+        assertTrue(state(off.copy(dynamic=true)).contains("unconfirmed"))
+        assertTrue(state(off.copy(automatic=true)).contains("next 8 days"))
+        assertTrue(state(off.copy(automatic=true,scheduled=null)).contains("unavailable"))
+        assertTrue(state(off, protect=false).contains("protected matches are off"))
+        assertTrue(state(off, protect=false, earned=true).startsWith("Earned"))
     }
 
     @Test fun scheduledHillsAreNotLoadedHillsOrPromisesOfDynamicStarts() {

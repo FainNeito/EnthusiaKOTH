@@ -46,7 +46,11 @@ class ProgressionSettings(private val plugin: JavaPlugin) {
                 ),
             ).also { it.validate() }.let { base ->
                 if (!y.getBoolean("cosmetic-track", false)) base
-                else runCatching { CosmeticTrack.optIn(base) }.getOrElse {
+                else runCatching {
+                    val scope = y.get("cosmetic-arena-scope", "DISTINCT")
+                    require(scope is String) { "Expected DISTINCT or SHARED for cosmetic-arena-scope" }
+                    CosmeticTrack.optIn(base, CosmeticTrack.ArenaScope.valueOf(scope.trim().uppercase()))
+                }.getOrElse {
                     plugin.logger.severe("KOTH cosmetic track disabled; keeping existing payout mode: " + it.message)
                     base
                 }

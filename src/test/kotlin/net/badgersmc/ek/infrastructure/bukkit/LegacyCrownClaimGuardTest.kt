@@ -8,6 +8,8 @@ import net.badgersmc.ek.application.ProgressionClaim
 import net.badgersmc.ek.application.ProgressionPolicy
 import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.infrastructure.persistence.SqlProgressionStore
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
 import org.bukkit.command.CommandSender
 import org.bukkit.plugin.java.JavaPlugin
 import org.junit.jupiter.api.Assertions.*
@@ -48,7 +50,11 @@ class LegacyCrownClaimGuardTest {
         val cfg=mockk<EnthusiaKothConfig>(relaxed=true)
         val controller=ProgressionController(store,settings,claims,mockk(),{cfg},{emptyMap()},mockk(),mockk(),plugin)
         controller.command(sender,arrayOf("eligibility"))
-        verify { sender.sendMessage(match<String> { "Winning-team scoring" in it }) }
+        verify { sender.sendMessage(match<Component> { (it as? TextComponent)?.content() == "KOTH challenges are paused." }) }
+        verify { sender.sendMessage(match<Component> { (it as? TextComponent)?.content()?.contains("/koth claims") == true }) }
+        verify(exactly=0) { sender.sendMessage(any<String>()) }
+        verify(exactly=0) { sender.sendMessage(match<Component> { it.toString().contains("Crown") }) }
+        verify(exactly=0) { store.rosterAge(any(), any()) }
         controller.command(sender,arrayOf("readiness"))
         verify { sender.sendMessage("KOTH administrator permission required.") }
         verify(exactly=0) { sender.sendMessage(match<String> { LegacyCrownClaimPolicy.DISPLAY_NAME in it }) }

@@ -54,13 +54,14 @@ class BlitzPioneerLedgerTest {
     }
     private fun official(n: Int, cfg: EnthusiaKothConfig = base, slot: Int = 0) =
         checkNotNull(OfficialBlitzRound.from(cfg, event(n, cfg, slot), ScheduleClaimStatus.COMMITTED))
-    private fun prepare(r: OfficialBlitzRound, side: Int): ServerFirst {
+    private fun prepare(r: OfficialBlitzRound, side: Int, scorers: Set<UUID> = emptySet()): ServerFirst {
         assertTrue(ledger.open(r))
         val result = ServerFirst(r.eventId, TeamId(r.slot.teamMode, ids[side]), r.slot.arenaId, r.ends, names[side])
         val target = TeamId(r.slot.teamMode, UUID.randomUUID()).storageKey()
         assertTrue(protection.reserve(r.eventId, r.slot.arenaId, setOf(result.winner.storageKey()), setOf(target),
             r.ends, base.rewardProtection, "isolated"))
-        stats.recordWin(r.eventId, result.winner.storageKey(), r.slot.arenaId, r.ends)
+        if (scorers.isEmpty()) stats.recordWin(r.eventId, result.winner.storageKey(), r.slot.arenaId, r.ends)
+        else assertFalse(stats.recordRecognition(result, false, scorers))
         return result
     }
     private fun play(n: Int, side: Int, cfg: EnthusiaKothConfig = base, slot: Int = 0): BlitzPioneer? {
@@ -70,6 +71,31 @@ class BlitzPioneerLedgerTest {
     private fun arm() = assertTrue(ledger.arm(launch,launch.minusSeconds(60)))
     private fun restart() = BlitzPioneerLedger(ds).also { it.init() }
     private fun sql(q: String) = ds.connection.use { it.createStatement().use { s -> s.execute(q) } }
+
+    @Test fun advancementFollowsTheEntireSeriesNotTheLastRoundOrWholeGuild() {
+        arm()
+        val players = List(4) { UUID.randomUUID() }
+        listOf(0,1,0,2).forEachIndexed { index, side ->
+            val r = official(index + 1)
+            val result = prepare(r, side, setOf(players[index]))
+            assertNull(stats.advancementHonors().blitzPioneer)
+            ledger.finish(r, result)
+            if (index < 3) assertNull(stats.advancementHonors().blitzPioneer)
+        }
+        val expected = KothHonors(blitzPioneer = setOf(players[0],players[2]))
+        assertEquals(expected, stats.advancementHonors())
+        assertEquals(expected, SqlStatsRepository(ds).apply { init() }.advancementHonors())
+        assertEquals(4, stats.allWins().values.sum())
+    }
+
+    @Test fun soloBlitzAdvancementBelongsToTheSingleChampion() {
+        arm()
+        assertNull(play(1,0,rotating)); assertNull(play(2,1,rotating)); assertNull(play(3,0,rotating))
+        assertNull(stats.advancementHonors().blitzPioneer)
+        assertNotNull(play(4,1,rotating))
+        assertEquals(KothHonors(blitzPioneer = setOf(ids[1])), stats.advancementHonors())
+        assertEquals(stats.advancementHonors(), SqlStatsRepository(ds).apply { init() }.advancementHonors())
+    }
 
     @Test fun oneWinterFellRosterOneGlobalTitleAndOrdinaryWinsOnly() {
         arm()

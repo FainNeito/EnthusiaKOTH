@@ -42,7 +42,7 @@ class ProgressionController(
         if (!plugin.isEnabled || !Bukkit.isPrimaryThread() || page !in setOf("home","challenges","claims","results")) return false
         val online=Bukkit.getPlayer(player) ?: return false
         if (!online.isOnline || !online.hasPermission("enthusiakoth.command")) return false
-        open(online,page)
+        if (page == "home") rewardsGuide(online) else open(online, page, fromGuide = true)
         return true
     }
     /** Tab-completion sources for staff commands. */
@@ -72,13 +72,19 @@ class ProgressionController(
                 }
                 sender.sendMessage(if(store.reconcile(args[1],sender.name,args[2]=="paid",args.drop(3).joinToString(" "))) "Recorded staff reconciliation." else "No matching uncertain claim.")
             }
-            "readiness" -> readiness().forEach { sender.sendMessage(it) }
+            "readiness" -> {
+                readiness().forEach { sender.sendMessage(it) }
+                if (sender is Player) {
+                    val age = store.rosterAge(sender.uniqueId, java.time.Instant.now())
+                    sender.sendMessage("Roster age for this account: ${age?.let { MenuStyle.duration(it) } ?: "unavailable"}")
+                }
+            }
             "reports" -> {
                 val id=args.getOrNull(1) ?: run { sender.sendMessage("/ekoth reports <match UUID>"); return }
                 store.history(100).firstOrNull { it.id==id }?.let { sender.sendMessage("${it.arena}: ${it.detail}") }
                 store.report(id).forEach { sender.sendMessage(it) }
             }
-            "eligibility" -> eligibility(sender).forEach { sender.sendMessage(it) }
+            "eligibility" -> showEligibility(sender)
             else -> if(sender is Player) open(sender,args[0],args.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0)
                 else sender.sendMessage("Open this menu in game.")
         }
@@ -86,7 +92,8 @@ class ProgressionController(
     fun readiness():List<String> = buildList {
         val p=settings.policy()
         add("Progression: ${if(p.enabled) "enabled" else "disabled pending TEST"}; protection=${cfg().rewardProtection.enabled}")
-        if (p.cosmeticTrack) add("Tag-only companion: legacy prize journal retained; no progression money, items or XP.")
+        add("Match contributor threshold: ${cfg().fairness.contributorMinimumPercent}%.")
+        if (p.cosmeticTrack) add("Tag-only companion: ${p.cosmeticArenaScope}; legacy prizes retained, no extra money, items or XP.")
         add("Guild alliance API: ${if(runCatching { guilds.protectionRoster() != null }.getOrDefault(false)) "available" else "unavailable - no verified credit"}")
         add("LoreItems queue=${claims.loreAvailable()}; durable Tags=${claims.tagsAvailable()}")
         addAll(claims.definitionIssues(p))
@@ -102,15 +109,30 @@ class ProgressionController(
         add("${LegacyCrownClaimPolicy.DISPLAY_NAME}: held for a later release.")
         add("Lore templates, Signature authenticity, item texture and XP command are manual TEST gates.")
     }
-    private fun eligibility(sender:CommandSender):List<String> = buildList {
-        val p=settings.policy(); val protection=cfg().rewardProtection
-        add("Public protected matches only; admin/private tests never earn challenges.")
-        add("Winning-team scoring share >= ${p.contributionPercent}%; your scoring >= ${p.minimumScoringSeconds}s; independent opposition >= ${p.minimumOppositionSeconds}s.")
-        add("Account age >= ${protection.minimumAccountAgeDays}d; playtime >= ${protection.minimumPlaytimeMinutes}m; alliances count as one side.")
-        add("Guild changes invalidate the current match. Optional observed roster age=${p.minimumRosterAgeSeconds}s (unknown history fails closed when enabled).")
-        add("Inactive until TEST: ${!p.enabled}. Basic legacy contributor threshold remains ${cfg().fairness.contributorMinimumPercent}%.")
-        if(sender is Player) add("Observed roster history: ${store.rosterAge(sender.uniqueId,java.time.Instant.now())?.let { "$it seconds since last change" } ?: "unknown"}")
+    private fun guide(policy: ProgressionPolicy): KothRewardsGuide {
+        val rotation = if (policy.enabled) activeObjectives(policy) else CosmeticTrack.Rotation(0, null, false)
+        // A paused track can still deliver earlier, legitimately issued claims.
+        val catalog = if (policy.cosmeticTrack) policy else CosmeticTrack.optIn(ProgressionPolicy())
+        val delivery = runCatching { claims.definitionIssues(catalog).isEmpty() }.getOrDefault(false)
+        return KothRewardsGuide(policy, cfg().rewardProtection, rotation, delivery)
     }
+
+    private fun showEligibility(sender: CommandSender) {
+        guide(settings.policy()).eligibility().forEachIndexed { i, s ->
+            sender.sendMessage(if (i == 0) hint(s) else text(s))
+        }
+    }
+
+    private fun rewardsGuide(player: Player) {
+        val policy = settings.policy()
+        val guide = guide(policy)
+        val receipts = store.cosmeticReceipts(player.uniqueId)
+        val progress = if (policy.cosmeticTrack) store.progress(player.uniqueId).orEmpty() else emptyMap()
+        KothRewardsView.show(player, guide, guide.cards(progress, receipts),
+            page = { open(player, it, fromGuide = true) },
+            rules = { player.closeInventory(); showEligibility(player) })
+    }
+
     // Match the physical center used for progression. Repeating a mode or alias is not a new hill.
     private fun activeObjectives(policy: ProgressionPolicy): CosmeticTrack.Rotation {
         val config = cfg()
@@ -125,10 +147,11 @@ class ProgressionController(
         val locks = config.locks.state
         val dynamic = (config.manualStart.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.PLAYER_COMMAND)) ||
             (config.flares.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.FLARE))
-        return CosmeticTrack.rotation(centers, runCatching { scheduledHills(policy) }.getOrNull(), dynamic)
+        val automatic = config.schedule.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.SCHEDULED)
+        return CosmeticTrack.rotation(centers, runCatching { scheduledHills(policy) }.getOrNull(), dynamic, automatic)
     }
 
-    private fun open(player:Player,page:String,index:Int=0) {
+    private fun open(player:Player,page:String,index:Int=0,fromGuide:Boolean=false) {
         val entries=mutableListOf<MenuEntry>()
         val actions=mutableMapOf<Int,()->Unit>()
         fun add(entry:MenuEntry, action:(()->Unit)?=null) { action?.let { actions[entries.size]=it }; entries+=entry }
@@ -141,7 +164,7 @@ class ProgressionController(
                 add(entry(Material.BOOK,"Match results",listOf(text("Your recent public matches."),hint("Click to open")))) { open(player,"results") }
                 add(entry(Material.OAK_SIGN,"How to earn",listOf(text("Score for your side in public matches."),
                     text("Allies don't count as opponents."),text("Private tests never count."),hint("Click for the full rules")))) {
-                    player.closeInventory(); eligibility(player).forEach { player.sendMessage(it) }
+                    player.closeInventory(); showEligibility(player)
                 }
                 val canStart = cfg().manualStart.enabled && player.hasStartTier()
                 val arenaDescription = if (canStart) "See what's running or start an arena." else "Browse arenas and see what's running."
@@ -161,11 +184,11 @@ class ProgressionController(
                     val (icon,state,color)=resultState(r.status,r.qualifying)
                     add(MenuEntry(icon,arenaName(r.arena).append(Component.text(" - $state",color)),listOf(
                         line("Played",playedAt(r.at)),line("Your scoring time",MenuStyle.duration(r.scoringSeconds)),
-                        line("Counts toward challenges",if(r.qualifying) "Yes" else "No"))+wrap(r.detail)+hint("Click to see your rewards"))) { open(player,"claims") }
+                        line("Counts toward challenges",if(r.qualifying) "Yes" else "No"))+wrap(r.detail)+hint("Click to see your rewards"))) { open(player,"claims",fromGuide=fromGuide) }
                 }
                 val progress=store.progress(player.uniqueId)
                 add(MenuEntry(Material.EXPERIENCE_BOTTLE,Component.text("Challenge progress",MenuStyle.GOLD),
-                    (progress?.map { line(LegacyCrownClaimPolicy.displayName(it.key) { MenuStyle.label(it.key) },"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges") }
+                    (progress?.map { line(LegacyCrownClaimPolicy.displayName(it.key) { MenuStyle.label(it.key) },"${it.value}%") } ?: listOf(text("Not tracked yet.")))+hint("Click to see challenges"))) { open(player,"challenges",fromGuide=fromGuide) }
             }
             "history" -> store.history(100).forEach { m ->
                 add(MenuEntry(if(m.winner==null) Material.GRAY_DYE else Material.LIME_DYE,
@@ -179,14 +202,16 @@ class ProgressionController(
                 val bundle = CosmeticTrack.describes(c)
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
                     if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
-                    bundle?.let { text(it.effects) },
-                    bundle?.extra?.let(::text),
+                    bundle?.let { text("Source: /koth challenges") },
+                    bundle?.let { line("Kill animation", it.finisher) },
+                    bundle?.let { line(it.secondaryType, it.secondary) },
+                    bundle?.let { line(it.messageType, it.message) },
                     Component.text("Status: ",MenuStyle.MUTED).append(Component.text(statusText,statusColor)),
                     c.detail.takeIf { it.isNotBlank() }?.let(::text),
                     hint(when { c.kind=="CHOICE" && pending -> "Click to choose a package"; pending -> "Click to claim"; else -> "Click to check delivery" })),
                     glow=pending)) {
-                    if(c.kind=="CHOICE" && pending) choose(player,c,0,index)
-                    else { player.sendMessage(claims.redeem(player.uniqueId,c.id)); open(player,"claims",index) }
+                    if(c.kind=="CHOICE" && pending) choose(player,c,0,index,fromGuide)
+                    else { player.sendMessage(claims.redeem(player.uniqueId,c.id)); open(player,"claims",index,fromGuide) }
                 }
             }
             else -> {
@@ -200,11 +225,20 @@ class ProgressionController(
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
                         Component.text(LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: MenuStyle.label(rule.id) },MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
-                            line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
-                            line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
-                            bundle?.let { text("Tag + " + it.effects) },
-                            bundle?.extra?.let(::text),
-                            if (bundle != null && !bundlesReady) text("Collection offline. Earned claims are kept.")
+                            line("Source","Protected public KOTH wins"),
+                            line("Wins",rule.wins),line("Independent opponents",rule.opponents),
+                            if (policy.cosmeticArenaScope == CosmeticTrack.ArenaScope.SHARED) line("Arenas","Any eligible arena")
+                            else line("Different arenas",rule.arenas),
+                            line("Separate UTC days",rule.days),line("Total scoring",MenuStyle.duration(rule.seconds)),
+                            bundle?.let { line("Per win","${policy.contributionPercent}% share + ${policy.minimumScoringSeconds}s scoring") },
+                            bundle?.let { line("Per win","${maxOf(policy.minimumOppositionSeconds, cfg().rewardProtection.minimumOppositionSeconds)}s opposition") },
+                            bundle?.let { line("Tag",it.title) },
+                            bundle?.let { line("Kill animation",it.finisher) },
+                            bundle?.let { line(it.secondaryType,it.secondary) },
+                            bundle?.let { line(it.messageType,it.message) },
+                            bundle?.let { hint("/koth eligibility | /koth claims") },
+                            if (!policy.enabled) text("Paused. No new challenge awards.")
+                            else if (bundle != null && !bundlesReady) text("Collection offline. Claims are kept.")
                             else if(bundle != null && rotation != null) text(CosmeticTrack.availability(rule, rotation, cfg().rewardProtection.enabled, percent == 100))
                             else if(!rule.exclusive) text("Every player can earn this.")
                             else Component.text(when(store.exclusiveOwner(rule.id)) {
@@ -224,29 +258,31 @@ class ProgressionController(
         val title=when(page) { "home" -> "KOTH"; "claims" -> "Your KOTH rewards"; "results" -> "Your match results"; "history" -> "Match history"; else -> "KOTH challenges" }
         if (page != "home" && page != "history") {
             rewardsMenu(player, title, entries, actions, index,
-                { open(player, page, it) }, { open(player, "home") }, "Back to KOTH")
+                { open(player, page, it, fromGuide) },
+                { if (fromGuide) rewardsGuide(player) else open(player, "home") },
+                if (fromGuide) "Back to KOTH Rewards" else "Back to KOTH")
             return
         }
         menu(player,title,page=="history",entries,actions,index,
             { open(player,page,it) }, { if(page=="home") player.closeInventory() else open(player,"home") },
             if(page=="home") "Close" else "Back")
     }
-    private fun choose(player:Player,c:ProgressionClaim,index:Int,claimsPage:Int) {
+    private fun choose(player:Player,c:ProgressionClaim,index:Int,claimsPage:Int,fromGuide:Boolean) {
         val options=store.options(c.id,player.uniqueId)
         rewardsMenu(player,"Choose a reward package",options.map { MenuEntry(Material.CHEST,Component.text(it,MenuStyle.GOLD),listOf(
                 text("An equal share of this event's reward pool."),Component.text("You can't change this later.",MenuStyle.CORAL),hint("Click to choose"))) },
-            options.indices.associateWith { i -> { confirmChoice(player,c,options[i],index,claimsPage) } },
-            index, { choose(player,c,it,claimsPage) }, { open(player,"claims",claimsPage) },"Back to your rewards")
+            options.indices.associateWith { i -> { confirmChoice(player,c,options[i],index,claimsPage,fromGuide) } },
+            index, { choose(player,c,it,claimsPage,fromGuide) }, { open(player,"claims",claimsPage,fromGuide) },"Back to your rewards")
     }
     /** A permanent choice gets its own yes/no screen. */
-    private fun confirmChoice(player:Player,c:ProgressionClaim,option:String,index:Int,claimsPage:Int) {
+    private fun confirmChoice(player:Player,c:ProgressionClaim,option:String,index:Int,claimsPage:Int,fromGuide:Boolean) {
         val actions=mapOf<Int,()->Unit>(
             CONFIRM_SLOT to {
                 val chosen=store.choose(c.id,player.uniqueId,option)
                 player.sendMessage(Component.text(if(chosen) "Package selected." else "That package is no longer available.",if(chosen) MenuStyle.GOLD else MenuStyle.CORAL))
-                open(player,"claims",claimsPage)
+                open(player,"claims",claimsPage,fromGuide)
             },
-            BACK_SLOT to { choose(player,c,index,claimsPage) })
+            BACK_SLOT to { choose(player,c,index,claimsPage,fromGuide) })
         val holder=ProgressionMenu(player.uniqueId,false,actions)
         holder.backing=Bukkit.createInventory(holder,27,MenuStyle.title("Choose $option?"))
         holder.backing.setItem(CONFIRM_SLOT,MenuStyle.item(Material.LIME_CONCRETE,Component.text("Choose $option",MenuStyle.GOLD),listOf(Component.text("This can't be changed later.",MenuStyle.CORAL))))
@@ -281,7 +317,7 @@ class ProgressionController(
         button(4, Material.BOOK, title, listOf(text("Your KOTH progress and rewards.")))
         button(10, Material.KNOWLEDGE_BOOK, "Advancements", listOf(
             text("Open Minecraft Advancements (default L)."),
-            text("Look for the KOTH tab when enabled.")))
+            text("Enthusia: below Guild Mastery.")))
         visible.forEachIndexed { offset, e ->
             inventory.setItem(ProgressionLayout.slots[offset], MenuStyle.item(e.icon, e.name, e.lore, e.glow))
         }

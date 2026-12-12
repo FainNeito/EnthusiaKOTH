@@ -558,7 +558,9 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         plugin.server.scheduler.runTaskTimer(plugin,Runnable { runCatching { progressionClaims.dispatchGuildClaims() }
             .onFailure { error -> plugin.logger.severe("Guild reward dispatch failed: ${error.message}") } },200L,200L)
     }
-    private val advancementProjection = net.badgersmc.ek.infrastructure.bukkit.KothAdvancementProjection(plugin,progressionSettings,progressionStore).also {
+    private val advancementProjection = net.badgersmc.ek.infrastructure.bukkit.KothAdvancementProjection(
+        plugin, progressionSettings, progressionStore, statsRepository, ::config,
+    ).also {
         plugin.server.scheduler.runTaskTimer(plugin,Runnable { runCatching { it.tick() }.onFailure { error ->
             plugin.logger.warning("KOTH advancement projection unavailable: ${error.message}") } },40L,200L)
     }
