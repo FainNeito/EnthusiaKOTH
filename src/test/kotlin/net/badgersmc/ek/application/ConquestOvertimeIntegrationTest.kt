@@ -1,0 +1,383 @@
+package net.badgersmc.ek.application
+
+import io.mockk.*
+import net.badgersmc.ek.api.KothLifecycle
+import net.badgersmc.ek.api.KothLifecycleEvent
+import net.badgersmc.ek.config.*
+import net.badgersmc.ek.domain.*
+import net.badgersmc.ek.infrastructure.lumaguilds.LumaGuildsAdapter
+import net.badgersmc.ek.infrastructure.persistence.*
+import net.badgersmc.nexus.i18n.LangService
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import org.bukkit.*
+import org.bukkit.entity.Player
+import org.junit.jupiter.api.*
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.io.TempDir
+import org.sqlite.SQLiteDataSource
+import java.io.File
+import java.time.*
+import java.util.UUID
+
+/** Real event coordination and a temporary SQLite payout journal; no live accounts or economy. */
+class ConquestOvertimeIntegrationTest {
+    @TempDir lateinit var folder: File
+    private val world = mockk<World>()
+    private val a = TeamId(TeamMode.GUILD, UUID.randomUUID())
+    private val b = TeamId(TeamMode.GUILD, UUID.randomUUID())
+    private val c = TeamId(TeamMode.GUILD, UUID.randomUUID())
+    private val guilds = mockk<LumaGuildsAdapter>(relaxed = true)
+    private val stats = mockk<SqlStatsRepository>(relaxed = true)
+    private val store = mockk<RewardProtectionStore>(relaxed = true)
+    private val lang = mockk<LangService>(relaxed = true)
+    private val plain = PlainTextComponentSerializer.plainText()
+    private val alice = mockk<Player>(relaxed = true)
+    private val bob = mockk<Player>(relaxed = true)
+    private val cole = mockk<Player>(relaxed = true)
+    private val all = linkedMapOf(cole to c, alice to a, bob to b)
+    private var point = emptySet<Player>()
+    private var muted = emptySet<Player>()
+    private var online = all.keys.toList()
+    private var region = emptySet<Player>()
+    private var now = Instant.parse("2026-12-12T20:00:00Z")
+    private val clock = object : Clock() {
+        override fun instant() = now
+        override fun getZone() = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId) = this
+    }
+    private val sounds = mutableListOf<Pair<Long, () -> Unit>>()
+    private val history = mutableListOf<KothLifecycleEvent>()
+    private val errors = mutableListOf<String>()
+    private val zone = CaptureZone("hill", "world", Location(world, -7.0, 70.0, -7.0),
+        Location(world, 7.0, 80.0, 7.0), 7.0, CaptureShape.CIRCLE)
+    private val arena = KothArena("koth2", "conquest", zone, durationSeconds = 900, captureSeconds = 60,
+        displayName = "WinterFell", captureSpeedBonuses = mapOf(1 to 4.0, 2 to 8.0))
+    private var cfg = EnthusiaKothConfig(conquestOvertime = true, display = DisplayConfig(zoneBorder = false),
+        rewards = mapOf("conquest" to RewardConfig(guildVaultMoney = 1000.0)))
+    private lateinit var service: KothService
+    private lateinit var event: KothEvent
+
+    @BeforeEach fun setup() {
+        mockkStatic(Bukkit::class)
+        every { world.name } returns "world"
+        every { Bukkit.getOnlinePlayers() } answers { online }
+        every { Bukkit.getWorld(any<String>()) } returns null
+        every { Bukkit.getConsoleSender() } returns mockk(relaxed = true)
+        every { lang.msg(any(), *anyVararg()) } answers { Component.text(firstArg<String>()) }
+        every { lang.msg("prefix", *anyVararg()) } returns Component.text("[KOTH] ")
+        every { lang.raw(any()) } answers { firstArg<String>() } // simulate an older saved language file
+        every { guilds.depositToVault(any(), any(), any()) } returns true
+        every { guilds.allianceGraph() } returns emptyMap()
+        every { store.reserve(any(), any(), any(), any(), any(), any(), any()) } returns true
+        all.forEach { (player, team) ->
+            val id = UUID.randomUUID()
+            every { player.uniqueId } returns id
+            every { player.name } returns when (player) { alice -> "Alice"; bob -> "Bob"; else -> "Cole" }
+            every { player.isOnline } answers { player in online }
+            every { player.isValid } returns true
+            every { player.isDead } returns false
+            every { player.gameMode } returns GameMode.SURVIVAL
+            every { player.world } returns world
+            every { player.location } answers { Location(world, if (player in point) 0.0 else 30.0, 75.0, 0.0) }
+            every { player.firstPlayed } returns now.minusSeconds(864000).toEpochMilli()
+            every { player.getStatistic(Statistic.PLAY_ONE_MINUTE) } returns 144000
+            every { Bukkit.getPlayer(id) } answers { player.takeIf { it in online } }
+            every { guilds.playerGuildId(player) } returns team.id
+            every { guilds.playerGuildIds(id) } returns setOf(team.id)
+            every { guilds.guildName(team.id) } returns when (team) { a -> "Enthusiast"; b -> "Challengers"; else -> "Others" }
+        }
+        every { guilds.protectionRoster() } returns ProtectionRoster(emptyMap(), all.entries.associate { it.key.uniqueId to setOf(it.value.id) })
+    }
+
+    @AfterEach fun cleanup() {
+        unmockkAll()
+        assertTrue(errors.isEmpty(), errors.joinToString())
+    }
+
+    private fun start(settings: KothArena = arena, teamMode: TeamMode = TeamMode.GUILD, sink: MatchProgressionSink? = null,
+                      blitz: Boolean = false) {
+        val journal = SqlLegacyRewardJournal(SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("payout.db") }).also { it.init() }
+        service = KothService(
+            cfgLoader = { cfg }, stats = stats, economy = mockk(relaxed = true), guilds = guilds,
+            displayService = mockk(relaxed = true), objectiveMarkerService = mockk(relaxed = true),
+            fireworkService = mockk(relaxed = true), discordWebhook = mockk(relaxed = true),
+            zoneBorderService = mockk(relaxed = true), lang = lang, arenaResolver = { settings },
+            queueStore = InMemoryEventQueueStore(), clock = clock, logger = { message, err -> if (err != null) errors += "$message: $err" },
+            legacyRewards = journal, protectionStore = store, lifecycleSink = history::add,
+            notificationsEnabled = { it !in muted }, captureAudience = { _, p -> p in region },
+            scheduleSound = { ticks, play -> sounds += ticks to play }, progressionSink = sink,
+            progressionPolicy = { ProgressionPolicy(enabled = sink != null, minimumScoringSeconds = 1) },
+        )
+        if (blitz) {
+            assertTrue(service.queueStart(settings, EventKind.SCHEDULED, now, teamMode, "blitz:2026-12-12:0:1500:r1of3:koth2:0"))
+            service.processQueue()
+        } else assertTrue(service.startEvent(settings, teamMode = teamMode))
+        event = checkNotNull(service.activeEvent)
+    }
+
+    private fun sample(second: Long, vararg players: Player) {
+        now = event.endsAt.plusSeconds(second)
+        point = players.toSet()
+        service.tick()
+    }
+
+    private fun tie() {
+        sample(-3, alice)
+        sample(-2, bob)
+        sample(-1, alice, bob)
+        assertEquals(mapOf(a to 4.0, b to 4.0), event.scores)
+        sounds.clear()
+    }
+
+    private fun noPayout() {
+        verify(exactly = 0) {
+            guilds.depositToVault(any(), any(), any())
+            stats.recordWin(any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `WinterFell tie stays live, resets, and pays exactly one bank once without changing points`() {
+        start()
+        tie()
+        sample(0, alice)
+        val overtime = checkNotNull(event.overtime)
+        assertSame(event, service.activeEvent)
+        assertEquals(1f, KothService.displayProgress(event, now))
+        assertTrue(service.conflicts(arena))
+        assertEquals(0, overtime.heldSeconds)
+        for (second in 1L..9L) sample(second, alice)
+        assertEquals(9, overtime.heldSeconds)
+        sample(10, alice, cole)
+        assertNull(event.currentController)
+        assertEquals(0, overtime.heldSeconds)
+        for (second in 11L..22L) sample(second, cole)
+        assertNull(event.currentController)
+        for (second in 23L..32L) sample(second, bob)
+        noPayout()
+        assertEquals(mapOf(a to 4.0, b to 4.0), event.scores)
+        assertEquals(0, history.count { it.lifecycle == KothLifecycle.COMPLETED })
+        sample(33, bob)
+        sample(34, alice)
+        sample(200, alice)
+        assertNull(service.activeEvent)
+        assertEquals(1, history.count { it.lifecycle == KothLifecycle.STARTED })
+        val result = history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot
+        assertEquals(event.id, result.eventId)
+        assertEquals(b.id, result.winner?.id)
+        assertEquals(mapOf(a.id to 4.0, b.id to 4.0), result.scores.mapKeys { it.key.id })
+        assertEquals(11L, event.scoringParticipation.playerSeconds(b, bob.uniqueId))
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+        verify(exactly = 0) { guilds.depositToVault(a.id, any(), any()); guilds.depositToVault(c.id, any(), any()) }
+        verify(exactly = 1) { stats.recordWin(event.id, b.storageKey(), "koth2", any()) }
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("Challengers broke the deadlock") }) }
+    }
+
+    @Test fun `scoreless regulation pays the standard bank once and every time alias follows overtime`() {
+        start()
+        val papi = net.badgersmc.ek.infrastructure.papi.KothPlaceholderExpansion(
+            service, mockk(relaxed = true), stats, guilds, { mapOf(arena.id to arena) }, clock)
+        for (second in 0L..6L) sample(second, alice)
+        assertEquals(0, event.scores.size)
+        assertEquals(6, event.overtime?.heldSeconds)
+        for (alias in listOf("current_timeleft", "currenttimeleft", "koth2_timeleft"))
+            assertEquals("1m 24s", papi.onPlaceholderRequest(null, alias), alias)
+        for (prefix in listOf("current", "koth2")) {
+            assertEquals("60.0", papi.onPlaceholderRequest(null, prefix + "_capture_progress"))
+            assertEquals("4s", papi.onPlaceholderRequest(null, prefix + "_capture_timeleft"))
+        }
+        verify(exactly = 1) { alice.sendActionBar(match<Component> { plain.serialize(it) == "OVERTIME  •  01:24  •  Enthusiast  6/10s" }) }
+        for (second in 7L..11L) sample(second, alice)
+        val result = history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot
+        assertTrue(result.scores.isEmpty())
+        assertEquals(a.id, result.winner?.id)
+        assertEquals(event.endsAt.plusSeconds(90), result.endsAt)
+        verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()); stats.recordWin(event.id, a.storageKey(), "koth2", any()) }
+    }
+
+    @Test fun `zero race allows a late capture and progression uses a single verified result instead of legacy money`() {
+        cfg = cfg.copy(rewardProtection = RewardProtectionConfig(enabled = true, requireOpposition = false))
+        val sink = mockk<MatchProgressionSink>(relaxed = true)
+        start(sink = sink)
+        sample(0)
+        assertTrue(checkNotNull(event.overtime).openRace)
+        for (second in 8L..18L) sample(second, cole)
+        sample(19, alice)
+        verify(exactly = 1) { store.reserve(event.id, any(), any(), any(), any(), any(), any()) }
+        val winnerId = cole.uniqueId
+        verify(exactly = 1) { sink.complete(match { m -> m.winner == c.storageKey() &&
+            m.contributions.single { it.eligible }.player == winnerId }, any()) }
+        verify(exactly = 1) { stats.recordWin(event.id, c.storageKey(), "koth2", any()) }
+        verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
+    }
+
+    @Test fun `protection can still reject a lone ten-second hold without reopening or paying`() {
+        cfg = cfg.copy(rewardProtection = RewardProtectionConfig(enabled = true, requireOpposition = true))
+        start()
+        for (second in 0L..11L) sample(second, alice)
+        assertNull(service.activeEvent)
+        assertNull(history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner)
+        verify(exactly = 1) { store.reject(event.id, any(), any(), match { it.contains("INSUFFICIENT_OPPOSITION") }) }
+        verify(exactly = 1) { lang.msg("koth.no_winner_unopposed", *anyVararg()) }
+        noPayout()
+    }
+
+    @Test fun `solo points use the online player rather than guild membership or a guild payout`() {
+        start(teamMode = TeamMode.SOLO)
+        for (second in 0L..10L) sample(second, alice)
+        val playerId = alice.uniqueId
+        assertEquals(playerId, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.id)
+        verify(exactly = 1) { stats.recordWin(event.id, "solo:$playerId", arena.id, any()) }
+        verify(exactly = 0) { guilds.depositToVault(any(), any(), any()); Bukkit.getOfflinePlayer(any<UUID>()) }
+    }
+
+    @Test fun `zero hold does not override participation minimum or a disabled cue`() {
+        cfg = cfg.copy(fairness = FairnessConfig(minimumParticipatingTeams = 2),
+            display = cfg.display.copy(startTitle = false, actionbar = false),
+            captureSounds = cfg.captureSounds.copy(enabled = false))
+        start()
+        for (second in 0L..11L) sample(second, alice)
+        assertNull(service.activeEvent)
+        assertTrue(sounds.isEmpty())
+        verify(exactly = 0) {
+            alice.showTitle(any<net.kyori.adventure.title.Title>())
+            alice.sendActionBar(any<Component>())
+            alice.playSound(any<Location>(), any<String>(), any<SoundCategory>(), any<Float>(), any<Float>())
+        }
+        verify(exactly = 1) { lang.msg("koth.no_winner_sides", *anyVararg()) }
+        noPayout()
+    }
+
+    @Test fun `positive tie remains unawarded when contested at the bell`() {
+        start()
+        tie()
+        sample(0, alice, bob)
+        sample(89, alice, bob)
+        sample(90, alice, bob)
+        assertNull(service.activeEvent)
+        assertNull(history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner)
+        verify(exactly = 1) { alice.sendMessage(match<Component> { plain.serialize(it).contains("The final bell tolls.") }) }
+        verify(exactly = 1) { alice.sendActionBar(match<Component> { plain.serialize(it) == "OVERTIME  •  01:30  •  CONTESTED  •  Hold reset" }) }
+        noPayout()
+    }
+
+    @Test fun `no participants at the cap, no payout and no intervention in the next event`() {
+        start()
+        online = emptyList()
+        sample(0)
+        sample(89)
+        assertSame(event, service.activeEvent)
+        sample(90)
+        assertNull(service.activeEvent)
+        assertNull(history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner)
+        noPayout()
+        assertTrue(service.startEvent(arena))
+        assertNull(service.activeEvent?.overtime)
+    }
+
+    @Test fun `missed regulation and overtime windows are not replayed`() {
+        start()
+        tie()
+        sample(120, alice)
+        assertNull(service.activeEvent)
+        assertNull(event.overtime)
+        assertTrue(sounds.isEmpty())
+        noPayout()
+    }
+
+    @Test fun `positive outright score wins at regulation even after its guild left the point`() {
+        start()
+        sample(-1, bob)
+        sample(0, alice)
+        assertNull(service.activeEvent)
+        assertNull(event.overtime)
+        verify(exactly = 1) { guilds.depositToVault(b.id, 1000.0, any()) }
+    }
+
+    @Test fun `default off is frozen and a mid-event config change cannot reopen a tie`() {
+        cfg = cfg.copy(conquestOvertime = false)
+        start()
+        cfg = cfg.copy(conquestOvertime = true)
+        tie()
+        sample(0, alice)
+        assertNull(service.activeEvent)
+        assertNull(event.overtime)
+        noPayout()
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = [false, true])
+    fun `early tenth sample waits for ten full seconds and rechecks the hill before paying`(contest: Boolean) {
+        start()
+        sample(0, alice)
+        for (i in 1L..10L) {
+            now = event.endsAt.plusMillis(i * 1000 - 2)
+            service.tick()
+        }
+        assertEquals(9, event.overtime?.heldSeconds)
+        noPayout()
+        val recheck = sounds.single { it.first == 1L }.second
+        now = event.endsAt.plusMillis(10048)
+        if (contest) point = setOf(alice, bob)
+        recheck()
+        recheck() // a stale callback cannot finish or pay the same event again
+        if (contest) {
+            assertEquals(0, event.overtime?.heldSeconds)
+            assertSame(event, service.activeEvent)
+            noPayout()
+        } else {
+            assertNull(service.activeEvent)
+            verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()) }
+        }
+    }
+
+    @Test fun `fixed Blitz slot never inherits overtime`() {
+        start(blitz = true)
+        sample(0, alice)
+        assertNull(service.activeEvent)
+        assertNull(event.overtime)
+        noPayout()
+    }
+
+    @Test fun `one dramatic cue follows notification region, point, mute, disconnect and cancellation rules`() {
+        start()
+        muted = setOf(cole)
+        region = setOf(bob, cole)
+        sample(0, alice)
+        sample(0, alice)
+        sample(1, alice)
+        assertEquals(listOf(4L, 12L, 26L), sounds.map { it.first })
+        verify(exactly = 1) {
+            alice.showTitle(any<net.kyori.adventure.title.Title>())
+            bob.showTitle(any<net.kyori.adventure.title.Title>())
+            alice.playSound(any<Location>(), "minecraft:item.goat_horn.sound.1", SoundCategory.PLAYERS, 0.75f, 0.8f)
+            alice.sendMessage(match<Component> { plain.serialize(it).contains("The clock has struck zero.") })
+        }
+        verify(exactly = 0) { cole.showTitle(any<net.kyori.adventure.title.Title>()); cole.playSound(any<Location>(), any<String>(), any<SoundCategory>(), any<Float>(), any<Float>()) }
+        online = listOf(alice, cole)
+        sounds[0].second()
+        muted = setOf(alice)
+        sounds[1].second()
+        muted = emptySet()
+        service.shutdown()
+        sounds[2].second()
+        verify(exactly = 1) { alice.playSound(any<Location>(), "minecraft:entity.lightning_bolt.thunder", SoundCategory.PLAYERS, 0.4f, 0.65f) }
+        verify(exactly = 0) {
+            bob.playSound(any<Location>(), "minecraft:entity.lightning_bolt.thunder", any<SoundCategory>(), any<Float>(), any<Float>())
+            alice.playSound(any<Location>(), "minecraft:block.bell.use", any<SoundCategory>(), any<Float>(), any<Float>())
+        }
+        noPayout()
+    }
+
+    @Test fun `direct allies follow the eligible holder even when they are first in the online list`() {
+        every { guilds.allianceGraph() } returns mapOf(a.id to setOf(c.id))
+        start(arena.copy(alliesHelp = true))
+        tie()
+        sample(0, cole, alice)
+        assertEquals(a, event.currentController)
+        for (second in 1L..10L) sample(second, cole)
+        assertEquals(a.id, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.id)
+        assertEquals(0L, event.scoringParticipation.playerSeconds(a, cole.uniqueId))
+        verify(exactly = 1) { guilds.depositToVault(a.id, 1000.0, any()) }
+    }
+}

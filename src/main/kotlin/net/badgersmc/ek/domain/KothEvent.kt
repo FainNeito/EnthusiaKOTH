@@ -36,6 +36,10 @@ data class KothEvent(
 ) {
     /** Set once the KOTH has been announced as live, so the opening plays exactly once. */
     @Volatile var liveAnnounced: Boolean = false
+    /** Regulation endsAt never moves. Active views include a single bounded tiebreak if one opens. */
+    internal var overtimeEnabled: Boolean = false
+    @Volatile internal var overtime: ConquestOvertime? = null
+    val effectiveEndsAt: Instant get() = overtime?.deadline ?: endsAt
     val scores: MutableMap<TeamId, Double> = ConcurrentHashMap()
     val scoringParticipation = ScoringParticipation()
     val participants: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
