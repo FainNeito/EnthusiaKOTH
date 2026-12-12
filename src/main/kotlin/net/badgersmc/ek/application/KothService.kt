@@ -927,6 +927,11 @@ class KothService(
                             }
                         }
                     }
+                    if (prepared != null && event.arena.id == "koth2" && event.source == EventKind.ADMIN) {
+                        runCompletionStep(event, "WinterFell opening evidence") {
+                            stats.sealWinterFellOpening(event, winner, event.id in protectedMatches)
+                        }
+                    }
                     runCompletionStep(event, "reward execution") {
                         if (prepared != null) dispatchPlannedLegacyRewards(event.id,checkNotNull(legacyRewards),prepared,logger)
                     }
