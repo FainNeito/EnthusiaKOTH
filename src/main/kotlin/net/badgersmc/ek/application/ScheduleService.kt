@@ -33,6 +33,7 @@ class ScheduleService(
     private val logger: (String) -> Unit,
     private val discordWarningMinutes: () -> Int = { 0 },
     private val discordWarningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
+    private val announceCrownFinal: (ScheduledOccurrence) -> Unit = {},
     private val exactWarningSink: ((arenaId: String, remainingSeconds: Int) -> Unit)? = null,
 ) {
     companion object {
@@ -101,6 +102,7 @@ class ScheduleService(
                         val seconds = left.seconds.toInt() + if (left.nano == 0) 0 else 1
                         if (exactWarningSink != null) exactWarningSink.invoke(occurrence.arenaId, seconds)
                         else warningSink(occurrence.arenaId, (warningSeconds + 59) / 60)
+                        announceCrownFinal(occurrence)
                         if (!stateStore.commit(claim)) {
                             logger("KOTH warning claim '$claim' was delivered but could not be marked committed")
                         }

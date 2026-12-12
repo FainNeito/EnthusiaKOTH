@@ -403,3 +403,28 @@ leaderboards:
   # Arm before the first real match, after checking the server's history. Never backfills prior wins.
   # Recognition only: the first guild and solo winners are pinned to their respective lifetime boards.
   server-firsts: false
+
+# Unreleased preview: both Crown sections are inert even if changed to enabled.
+# Future activation requires a separately reviewed build and complete provider verification.
+# Crown progress starts at cutover (an ISO-8601 UTC instant); finals also require consent.
+crown-quest:
+  enabled: false
+  revision: ""
+  cutover: ""
+  wins: 0
+  scoring-seconds: 0
+  distinct-days: 0
+  # Exact solo schedule ID from /ekoth schedule. Requires an advance warning.
+  first-final-occurrence: ""
+
+# Recovery remains disabled until thresholds, special occurrences and provider support are verified on TEST.
+crown-recovery:
+  enabled: false
+  revision: test-v1
+  inactivity-seconds: 0
+  minimum-opportunities: 0
+  minimum-announcement-seconds: 0
+  # Explicitly choose true or false before activation; unset prevents recovery awards.
+  require-quest: unset
+  activity-occurrences: []
+  recovery-occurrences: []
