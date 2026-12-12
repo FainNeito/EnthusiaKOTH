@@ -84,6 +84,33 @@ class ServerFirstCompletionTest {
 
     private fun announcements() = messages.map(plain::serialize).filter { it.contains("SERVER FIRST") }
 
+    @Test fun `slightly delayed manual opener seals one ordinary proof without firsts or protection and normal payout stays intact`() {
+        // The service module initializes both journal schemas even when the protection policy is disabled.
+        SqlRewardProtectionStore(ds).init()
+        now = now.plusSeconds(307)
+        val service = game(enabled = false, protection = false)
+        val opener = play(service, guild)
+        val receipt = checkNotNull(stats.winterFellOpeningProof())
+        assertEquals(opener.toString(), receipt["event"])
+        assertEquals(guild.id.toString(), receipt["guild"])
+        assertEquals(now.minusSeconds(900).toEpochMilli().toString(), receipt["started"])
+        assertNull(stats.serverFirst(TeamMode.GUILD))
+        assertTrue(announcements().isEmpty())
+        // A second legitimate guild win after the opener must not create another balance or replace this one.
+        play(service, guild)
+        assertEquals(receipt, stats.winterFellOpeningProof())
+        assertEquals(2, stats.totalWins(guild.storageKey()))
+        verify(exactly = 2) { guilds.depositToVault(guild.id, 1000.0, any()) }
+        verify(exactly = 0) { Bukkit.dispatchCommand(any(), any()) }
+        ds.connection.use { c ->
+            c.createStatement().use { s ->
+                s.executeQuery("SELECT COUNT(*) FROM koth_reward_audit").use { r ->
+                    assertTrue(r.next()); assertEquals(0, r.getInt(1))
+                }
+            }
+        }
+    }
+
     @Test fun `manual WinterFell awards one first per mode without touching the ordinary bank prize`() {
         val service = game()
         val opening = play(service, guild)
@@ -122,7 +149,9 @@ class ServerFirstCompletionTest {
     @Test fun `a protected result without verified opposition cannot claim a first`() {
         every { guilds.protectionRoster() } returns ProtectionRoster(mapOf(guild.id to emptySet()), emptyMap())
         every { guilds.allianceGraph() } returns mapOf(guild.id to emptySet())
+        SqlRewardProtectionStore(ds).init()
         play(game(protection = true), guild)
+        assertNull(stats.winterFellOpeningProof())
         assertTrue(stats.allWins().isEmpty())
         assertNull(stats.serverFirst(TeamMode.GUILD))
         assertTrue(announcements().isEmpty())
