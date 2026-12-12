@@ -11,7 +11,7 @@ import java.util.UUID
 /**
  * Display only. Each row starts with a qualifying milestone, then the three delivered
  * cosmetics in its Tags bundle. Server firsts are siblings, never prerequisites.
- * The pilot owns the root at (0, 0); keep its connecting spine left of every card.
+ * Coordinates are relative to the existing Guild Mastery spine, never a new root.
  */
 internal class KothRewardTree(
     policy: ProgressionPolicy,
@@ -35,10 +35,10 @@ internal class KothRewardTree(
     private fun milestone(id: String) = if (rules.any { it.id == id }) "archive/$id" else id
 
     val nodes = buildList {
-        var column = 1.4f
+        var column = 1f
         fun honor(id: String, title: String, icon: Material, vararg lines: String) {
-            add(Node(id, null, title, lines.toList(), icon, "CHALLENGE", column, 0f))
-            column += 2.1f
+            add(Node(id, null, title, listOf("KOTH server first") + lines, icon, "CHALLENGE", column, 0f))
+            column += 1f
         }
         if (showStandard) honor(STANDARD, "First Standard", Material.RED_BANNER,
             "Score for the first guild", "to win a ranked KOTH.")
@@ -47,19 +47,19 @@ internal class KothRewardTree(
         if (showPioneer) honor(PIONEER, "Blitz Pioneer", Material.CLOCK,
             "Win the first full", "ranked Blitz series.", "Guild credit requires", "scoring in a round", "your guild wins.")
 
-        // Vanilla uses 27px per grid unit and a 113px-high viewport. The 26px
-        // challenge frames need a margin above and below, even at GUI scale 2.
+        // Match the existing white-banner tree: one column per icon, with
+        // one and a half grid units between rows along its vertical spine.
         var y = if (isEmpty()) 0f else ROW_STEP
         for ((rule, title) in tiers) {
             val row = rows.getValue(rule.id)
             val parent = milestone(rule.id)
             val info = if (active) requirements(rule) + "Claim via /koth claims."
                 else listOf("Past KOTH collection.", "New unlocks paused.", "Check /koth claims.")
-            add(Node(parent, null, title, info, row.icon, if (rule.id == "veteran") "CHALLENGE" else "GOAL", 1.4f, y))
+            add(Node(parent, null, title, listOf("KOTH collection") + info, row.icon, if (rule.id == "veteran") "CHALLENGE" else "GOAL", 1f, y))
             row.effects.forEachIndexed { index, effect ->
                 add(Node("cosmetics/${effect.id}", parent, effect.title,
                     listOf(effect.type, "$title set.", "One claim unlocks all."),
-                    effect.icon, "TASK", 2.8f + index * 1.4f, y))
+                    effect.icon, "TASK", 2f + index, y))
             }
             y += ROW_STEP
         }
@@ -70,7 +70,7 @@ internal class KothRewardTree(
                 rule.id.replace('_', ' '), requirements(rule) +
                     if (rule.exclusive) "Relic: one recipient ever" else "Rewards owned by KOTH",
                 if (rule.id.endsWith("crown")) Material.NETHERITE_HELMET else Material.NETHERITE_SWORD,
-                if (rule.exclusive) "CHALLENGE" else "GOAL", (1 + index % 5) * 1.4f, y + (index / 5) * ROW_STEP))
+                if (rule.exclusive) "CHALLENGE" else "GOAL", 1f + index % 5, y + (index / 5) * ROW_STEP))
         }
     }
 
@@ -105,7 +105,7 @@ internal class KothRewardTree(
     }
 
     private companion object {
-        const val ROW_STEP = 1.04f
+        const val ROW_STEP = 1.5f
         const val STANDARD = "honors/first_standard"
         const val VICTOR = "honors/first_victor"
         const val PIONEER = "honors/blitz_pioneer"

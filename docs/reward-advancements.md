@@ -17,12 +17,30 @@ Do not reconstruct a First Standard or guild Pioneer roster from these sources.
 An older first remains on the leaderboard without fabricated personal credit.
 A solo title has its own immutable winning player UUID.
 
-## The existing ekoth tab
+## The white-banner Enthusia tab
 
-The pilot owns the root at (0,0). One row shows independent server firsts; each
-collection row starts with its own tag milestone and leads to three bundled
-rewards. No card grants, queues, retries, or pays anything. The exact source
-catalogue is EnthusiaTags.KothCollection; there is no ambient player trail.
+KOTH extends the **existing Guild Mastery spine** on the white-banner Enthusia
+tab. This is not a new tab, a replacement for Guilds, or the orange-logo
+rewards tree. The paired EnthusiaAdvancements pilot provides the additive
+`registerKothBranch` capability. Older renderers show no new KOTH cards
+rather than opening a separate tab. When the Guilds host is absent, projection
+waits instead of creating a substitute. Neither condition stops gameplay,
+evidence capture, existing claims, or server-wide honors.
+
+The pilot keeps the original `lumaguilds_mastery:root` icon, stone background,
+title, and every existing key, parent and coordinate. The 3.0.43 catalogue
+ends at row 32.5. A single connected KOTH section extends the same spine at
+rows 34, 35.5, 37 and 38.5 with the same one-column spacing. First Standard,
+First Victor and Blitz Pioneer sit in an independent firsts row; then each
+collection row starts with a helmet milestone and leads to its three bundled
+cosmetics. Fewer enabled rows simply shorten that section.
+
+The wire IDs use the isolated `lumaguilds_mastery:koth/` prefix. KOTH keeps
+its own logical `ekoth` keys, SQL evidence, owner and catalogue entries; this
+never rewrites a Guilds record or migrates legacy UAA rows. No card grants,
+queues, retries or pays anything. A solo player can view and earn solo cards
+without a guild, without granting Guild Mastery or even its tab root. The
+cosmetic catalogue matches EnthusiaTags.KothCollection; no ambient trail.
 
 | Milestone | Kill animation | Join or death | Leave or kill message |
 | --- | --- | --- | --- |
@@ -30,14 +48,12 @@ catalogue is EnthusiaTags.KothCollection; there is no ambient player trail.
 | Contender | Ember Sigil | Emberwake (death) | Standard Breaker (kill) |
 | Warzone Veteran | Black Banner | Last Light (death) | Beneath the Ice (kill) |
 
-The native Java view is 113 pixels tall. The four row origins are 0, 28, 56
-and 84 pixels; the final 26-pixel frame ends at 110. The three helmets mark
-tag tiers; every card has a distinct item icon. With the paired pilot, the
-three titles and nine delivered cosmetics have one criterion each, rather
+Three distinct helmets mark the tiers. All 15 cards have distinct icons. The
+three honors and nine delivered cosmetics use one criterion each, rather
 than a misleading 0/100. Only milestones need a progress meter.
 
 The collection uses the existing opt-in switch. Do not enable progression on a
-manual opener to make a tab appear. A previously earned collection remains
+manual opener to make cards appear. A previously earned collection remains
 visible as paused even when the track is later disabled. Unrelated custom
 challenges keep their keys and progress. A colliding historical bundle gets an
 `archive/` display prefix; the claim ID never changes.
@@ -77,10 +93,12 @@ migrations are required.
 
 Run `test shadowJar`, then the separately gated provider checks with their
 actual provider artifacts. On a local, empty-world fixture verify owner-only
-tab registration, independent-guild and solo cards, an incomplete Blitz, a
+branch registration, independent guild and solo cards, an incomplete Blitz, a
 full series, pending/sending versus persisted delivery, two ordinary players,
 rejoin, restart and a zero-award case. With the cosmetic track enabled only
-on the fixture, check all 15 cards fit four rows at normal scale. With the
+on the fixture, compare all 60 earlier cards plus the original root with
+the archived pilot, then scroll down through the four new rows. Keep screenshots
+of the original section and the new section on the same tab. With the
 track off and no history, only armed or existing honors should appear.
 Verify the Crown is absent and no sound is fired. Review the exact merged
 candidate against live and already staged artifacts before any rollout.

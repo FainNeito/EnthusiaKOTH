@@ -1,5 +1,10 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import io.github.badgersmc.advancements.pilot.ProjectionService
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.bukkit.plugin.Plugin
 import net.badgersmc.ek.application.ChallengeRule
 import net.badgersmc.ek.application.CosmeticTrack
 import net.badgersmc.ek.application.LegacyCrownClaimPolicy
@@ -25,7 +30,7 @@ class KothAdvancementTreeTest {
             "Contender", "Ember Sigil", "Emberwake", "Standard Breaker",
             "Warzone Veteran", "Black Banner", "Last Light", "Beneath the Ice"), nodes.map { it.title })
         assertEquals(4, nodes.map { it.y }.distinct().size)
-        assertTrue(nodes.all { it.x in 1f..6f && it.y in 0f..3.5f })
+        assertTrue(nodes.all { it.x in 1f..4f && it.y in 0f..4.5f })
         val seen = mutableSetOf<String>()
         nodes.forEachIndexed { index, node ->
             assertTrue(node.parentKey == null || node.parentKey in seen)
@@ -46,15 +51,30 @@ class KothAdvancementTreeTest {
         assertEquals(setOf("honors/first_victor"), theirs.filterValues { it == 1000 }.keys)
     }
 
-    @Test fun standardViewportKeepsBothOuterFramesAndAllTooltipLinesIntact() {
+    @Test fun relativeColumnsAndRowsMatchTheExistingGuildMasterySpine() {
         val cards = KothRewardTree(track, true, true, honors, false).nodes
-        val rows = cards.map { (it.y * 27f).toInt() }.distinct()
-        assertEquals(listOf(0, 28, 56, 84), rows)
-        assertTrue(rows.last() + 26 <= 110, "reserve three pixels of the 113px viewport")
+        val rows = cards.groupBy { it.y }
+        assertEquals(listOf(0f, 1.5f, 3f, 4.5f), rows.keys.toList())
+        rows.forEach { (_, line) -> assertEquals((1..line.size).map(Int::toFloat), line.map { it.x }) }
+        assertTrue(cards.filter { it.parentKey == null }.all { it.description.first().startsWith("KOTH ") })
         assertEquals(cards.size, cards.map { it.icon }.distinct().size)
         assertTrue(cards.all { node -> node.description.all { it.length <= 25 } })
         assertEquals(listOf("Scoring time: 2m", "Scoring time: 30m", "Scoring time: 3h"),
             cards.flatMap { it.description }.filter { it.startsWith("Scoring time:") })
+    }
+
+    @Test fun oldOrUnavailableRendererNeverGetsAStandaloneFallback() {
+        val renderer = mockk<ProjectionService>()
+        val plugin = mockk<Plugin>()
+        val nodes = KothRewardTree(track, true, true, honors, false).nodes
+        var incompatible = 0
+        every { renderer.registerKothBranch(plugin, nodes) } throws NoSuchMethodError()
+        assertFalse(bindBranch(renderer, plugin, nodes) { incompatible++ })
+        every { renderer.registerKothBranch(plugin, nodes) } returns false andThen true
+        assertFalse(bindBranch(renderer, plugin, nodes) { incompatible++ })
+        assertTrue(bindBranch(renderer, plugin, nodes) { incompatible++ })
+        assertEquals(1, incompatible)
+        verify(exactly = 0) { renderer.registerTree(any(), any(), any(), any()) }
     }
 
     @Test fun earnedAndClaimedAreSeparateAndMissingProofDoesNotComplete() {

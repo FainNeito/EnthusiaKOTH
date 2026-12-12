@@ -48,6 +48,15 @@ public interface ProjectionService {
         ItemStack icon,
         List<Node> nodes
     );
+    /**
+     * Bind or refresh the logical ekoth projection under the existing white-banner
+     * Guild Mastery tree. No stand-alone fallback. False means retry after the
+     * host is available. Providers compiled before this extension remain valid.
+     */
+    default boolean registerKothBranch(Plugin owner, List<Node> nodes) {
+        return false;
+    }
+
     void removeTree(Plugin owner, String namespace);
     boolean ready(Player player);
     void project(
