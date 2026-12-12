@@ -5,6 +5,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.bukkit.plugin.Plugin
+import org.bukkit.plugin.java.JavaPlugin
+import org.bukkit.configuration.file.YamlConfiguration
 import net.badgersmc.ek.application.ChallengeRule
 import net.badgersmc.ek.application.CosmeticTrack
 import net.badgersmc.ek.application.LegacyCrownClaimPolicy
@@ -13,6 +15,9 @@ import net.badgersmc.ek.di.CrownRelease
 import net.badgersmc.ek.infrastructure.persistence.KothHonors
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+import java.util.logging.Logger
 import java.util.UUID
 
 class KothAdvancementTreeTest {
@@ -21,6 +26,28 @@ class KothAdvancementTreeTest {
     private val track = CosmeticTrack.optIn(ProgressionPolicy())
     private val paused = ProgressionPolicy()
     private val honors = KothHonors(setOf(me), other, setOf(me))
+
+    @Test fun configuredSharedReleaseEnablesAllThreeBundlesAndLeavesTheCrownOut(@TempDir folder: Path) {
+        val plugin = mockk<JavaPlugin>()
+        every { plugin.dataFolder } returns folder.toFile()
+        every { plugin.logger } returns Logger.getLogger(javaClass.name)
+        val config = javaClass.getResourceAsStream("/progression.yml")!!.bufferedReader().use {
+            YamlConfiguration.loadConfiguration(it)
+        }
+        config.set("cosmetic-track", true)
+        config.set("cosmetic-arena-scope", "SHARED")
+        config.save(folder.resolve("progression.yml").toFile())
+
+        val policy = ProgressionSettings(plugin).policy()
+        assertTrue(policy.enabled && policy.cosmeticTrack)
+        assertEquals(CosmeticTrack.bundles.map { it.rule.id }, policy.releaseChallenges.map { it.id })
+        assertTrue(policy.releaseChallenges.all { it.arenas == 1 })
+        assertEquals(0L, policy.poolCents)
+        val cards = KothRewardTree(policy, true, true, KothHonors(), false).nodes
+        assertEquals(6, cards.size)
+        assertTrue(cards.none { it.key.contains("crown") })
+        assertFalse(CrownRelease.requested(quest = true, recovery = true))
+    }
 
     @Test fun oneCardPerBundleListsAllNineSourcesWithoutDuplicatingTheRewards() {
         val tree = KothRewardTree(track, true, true, honors, false)
@@ -100,11 +127,15 @@ class KothAdvancementTreeTest {
     }
 
     @Test fun ordinaryOpenerAndBlitzSwitchesAreIndependentOfCosmeticProgression() {
-        assertTrue(KothRewardTree(paused, false, false, KothHonors(), false).nodes.isEmpty())
+        val fresh = KothRewardTree(paused, false, false, KothHonors(), false)
+        val milestones = listOf("First Ascent", "Contender", "Warzone Veteran")
+        assertEquals(milestones, fresh.nodes.map { it.title })
+        assertTrue(fresh.nodes.all { it.y == 0f && "New unlocks paused." in it.description })
+        assertTrue(fresh.values(me, emptyMap(), emptyMap()).values.all { it == 0 })
         val opener = KothRewardTree(paused, true, false, KothHonors(), false)
-        assertEquals(listOf("First Standard", "First Victor"), opener.nodes.map { it.title })
+        assertEquals(listOf("First Standard", "First Victor") + milestones, opener.nodes.map { it.title })
         val blitz = KothRewardTree(paused, false, true, KothHonors(), false)
-        assertEquals("Blitz Pioneer", blitz.nodes.single().title)
+        assertEquals(listOf("Blitz Pioneer") + milestones, blitz.nodes.map { it.title })
         val historical = KothRewardTree(paused, false, false, honors, true)
         assertEquals(6, historical.nodes.size)
         assertTrue(historical.nodes.first { it.key == "first_ascent" }.description.contains("New unlocks paused."))
@@ -126,6 +157,7 @@ class KothAdvancementTreeTest {
         assertFalse(values.keys.any { it.startsWith("cosmetics/") })
         assertEquals(tree.nodes.size, values.size)
         assertFalse(values.containsKey(crown.id))
-        assertTrue(KothRewardTree(custom.copy(challenges = listOf(crown)), false, false, KothHonors(), false).nodes.isEmpty())
+        assertTrue(KothRewardTree(custom.copy(challenges = listOf(crown)), false, false, KothHonors(), false)
+            .nodes.none { it.key == crown.id })
     }
 }

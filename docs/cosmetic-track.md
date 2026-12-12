@@ -50,6 +50,27 @@ is unchanged and excluded.
 
 ## Isolated acceptance
 
+Apply these values to the isolated environment's existing YAML files. Keep
+the existing payout tables, arena data, and recorded firsts.
+
+| Plugin file | Settings |
+| --- | --- |
+| EnthusiaTags `config.yml` | `koth-collection.enabled: true` |
+| EnthusiaKOTH `progression.yml` | `enabled: false`, `cosmetic-track: true`, `cosmetic-arena-scope: SHARED` |
+| EnthusiaKOTH `config.yml` | `reward-protection.enabled: true`, `reward-protection.require-opposition: true`, `leaderboards.server-firsts: true`, `crown-quest.enabled: false`, `crown-recovery.enabled: false` |
+
+The tag-only progression setting enables all three cosmetic challenge bundles.
+The separate full progression setting stays off to preserve normal match prizes.
+The shared arena scope lets all three tiers progress even when WinterFell is the
+only eligible arena. First Standard and First Victor use the server-firsts flag.
+Blitz Pioneer uses an official guild series and a configured future cutoff.
+Use the isolated example in [weekly rotation](weekly-rotation.md) with the
+requirements in [Blitz Pioneer](blitz-pioneer.md) to exercise that honor.
+
+Click a cosmetic in KOTH Rewards to preview it privately. The helmet cards
+still open the challenge rules or claims. In `/cosmetics`, right-click to
+preview, or hover a message to see how its template renders with sample names.
+
 1. Check existing tags and challenge-award IDs for conflicts before opting in. Existing blank-tag awards are not rewritten, replayed or backfilled. Keep the original data and configurations.
 2. Install the matching opt-in EnthusiaTags collection. Check all three definitions plus paired effects through /ekoth readiness. An older service, disabled collection or incomplete bundle must keep the original claim pending.
 3. Confirm reward protection, a valid roster, working public scheduling, the actual region and active arena rotation. Keep full progression enabled=false in progression.yml. Only in the isolated profile set cosmetic-track=true and cosmetic-arena-scope=SHARED to exercise the one-hill path. The optional companion refuses competing pools, item packages, guild commands, alternate tag definitions and custom active challenges. Incompatible combinations retain the original mode and emit a diagnostic. Do not use for the manual launch event.
