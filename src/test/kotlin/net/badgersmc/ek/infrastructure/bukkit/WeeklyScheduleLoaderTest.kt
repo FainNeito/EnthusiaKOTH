@@ -1,0 +1,108 @@
+package net.badgersmc.ek.infrastructure.bukkit
+
+import org.bukkit.configuration.file.YamlConfiguration
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import java.time.Instant
+import java.time.ZoneId
+
+class WeeklyScheduleLoaderTest {
+    private val eastern = ZoneId.of("America/New_York")
+    private fun profile() = YamlConfiguration().apply {
+        set("general.timezone", eastern.id)
+        set("schedule.enabled", true)
+        set("schedule.weekly.enabled", true)
+        set("schedule.weekly.normal-from", "2026-12-13T13:00")
+        set("schedule.weekly.blitz-from", "2026-12-18T13:00")
+        set("schedule.weekly.times", listOf("13:00","21:00","05:00"))
+        set("schedule.weekly.normal-arenas", listOf("plain"))
+        set("schedule.blitz.enabled", true)
+        set("schedule.blitz.days", listOf("FRIDAY","SATURDAY","SUNDAY"))
+        set("schedule.blitz.arenas", listOf("fast"))
+        set("arenas.plain.family", "conquest")
+        set("arenas.fast.family", "score")
+        set("arenas.secret.family", "moving")
+    }
+    @Test fun legacyAndNewDefaultStayOff() {
+        val default = YamlConfiguration.loadConfiguration(java.io.File("src/main/resources/config.yml"))
+        for (cfg in listOf(default, YamlConfiguration())) {
+            val schedule = ScheduleConfigLoader.load(cfg, eastern)
+            assertFalse(schedule.enabled)
+            assertNull(schedule.weekly)
+        }
+    }
+    @Test fun cutoversAreExplicitLocalInstants() {
+        val schedule = requireNotNull(ScheduleConfigLoader.load(profile(), eastern).weekly)
+        assertEquals(Instant.parse("2026-12-13T18:00:00Z"),schedule.normalFrom)
+        assertEquals(Instant.parse("2026-12-18T18:00:00Z"),schedule.blitzFrom)
+        assertEquals(listOf(5,13,21),schedule.times.map { it.hour })
+        assertFalse(schedule.permits("secret", "MOVING"))
+        assertFalse(schedule.permits("moving", "capture"))
+    }
+    @Test fun configuredFloorMustFitBeforeItCanOwnAWeeklySlot() {
+        val cfg = profile().apply {
+            set("arenas.fast.center.x", .5)
+            set("arenas.fast.center.z", .5)
+            set("arenas.fast.capture-footprint", listOf(".#.", "###", ".#."))
+        }
+        assertNotNull(ScheduleConfigLoader.load(cfg,eastern).weekly)
+        cfg.set("arenas.fast.capture-footprint", "not a list")
+        assertThrows(IllegalArgumentException::class.java) { ScheduleConfigLoader.load(cfg,eastern) }
+    }
+
+    @Test fun duplicatePhysicalDestinationIsNotAnAlternateVenue() {
+        val cfg = profile().apply {
+            set("schedule.blitz.arenas",listOf("plain","fast"))
+            set("arenas.plain.world","world")
+            set("arenas.fast.world","world")
+        }
+        assertThrows(IllegalArgumentException::class.java) { ScheduleConfigLoader.load(cfg,eastern) }
+        cfg.set("arenas.fast.world","other")
+        assertNotNull(ScheduleConfigLoader.load(cfg,eastern).weekly)
+    }
+
+    @Test fun malformedOrUnsafeProfilesAreRejected() {
+        for ((key,value) in listOf(
+            "weekly.times" to listOf("13:00","13:00"),
+            "weekly.enabled" to "maybe",
+            "weekly.normal-from" to "2026-12-13T06:00",
+            "weekly.blitz-from" to "2026-12-17T13:00",
+            "weekly.normal-arenas" to emptyList<String>(),
+            "weekly.normal-arenas" to listOf("secret"),
+            "blitz.arenas" to listOf("secret"),
+            "blitz.arenas" to emptyList<String>(),
+            "blitz.arenas" to listOf("unknown"),
+            "blitz.days" to listOf("Friday","Funday"),
+            "blitz.enabled" to false,
+            "blitz.round-seconds" to 7200,
+        )) {
+            val input = profile().apply { set("schedule.$key", value) }
+            assertThrows(IllegalArgumentException::class.java, { ScheduleConfigLoader.load(input, eastern) },key)
+        }
+    }
+
+    @Test fun pioneerModeRequiresVerifiedProtectionAndACompatibleRoster() {
+        val cfg = profile().apply {
+            set("schedule.weekly.blitz-pioneer-mode","GUILD")
+            set("schedule.blitz.arenas",listOf("plain"))
+        }
+        fun load() = ScheduleConfigLoader.load(cfg,eastern).weekly?.pioneerMode?.name
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("reward-protection.enabled",true)
+        cfg.set("match-resolution.enabled",true)
+        assertEquals("GUILD",load())
+        cfg.set("schedule.blitz.rounds",1)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.blitz.rounds",4)
+        cfg.set("arenas.plain.ignore-factions",true)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.weekly.blitz-pioneer-mode","SOLO")
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.blitz.arenas",listOf("fast"))
+        assertEquals("SOLO",load())
+        cfg.set("reward-protection.require-opposition",false)
+        assertThrows(IllegalArgumentException::class.java) { load() }
+        cfg.set("schedule.weekly.blitz-pioneer-mode","OFF")
+        assertNull(load())
+    }
+}

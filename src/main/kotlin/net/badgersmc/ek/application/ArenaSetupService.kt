@@ -16,7 +16,7 @@ data class ArenaSetupDraft(
     var arena: ArenaConfig,
     var boundaryReady: Boolean,
 )
-enum class SetupIssue { ID, EXISTS, MISSING, FAMILY, WORLD, BOUNDARY, GEOMETRY, TIMING, OUTSIDE, REGION, BUSY, STALE, IO }
+enum class SetupIssue { NAME, ID, EXISTS, MISSING, FAMILY, WORLD, BOUNDARY, GEOMETRY, TIMING, OUTSIDE, REGION, BUSY, STALE, IO }
 class SetupException(val issue: SetupIssue) : RuntimeException(issue.name)
 
 /** Pure draft policy; Bukkit geometry, storage and rendering are adapters. */
@@ -48,14 +48,21 @@ class ArenaSetupService(
         draft.boundaryReady = true
     }
 
+    fun setName(draft: ArenaSetupDraft, raw: String?) {
+        val name = try { net.badgersmc.ek.domain.ArenaName.parse(raw) } catch (_: IllegalArgumentException) { throw SetupException(SetupIssue.NAME) }
+        draft.arena = draft.arena.copy(displayName = name)
+    }
+
     fun issues(draft: ArenaSetupDraft): List<SetupIssue> = buildList {
         val a = draft.arena
+        if (runCatching { net.badgersmc.ek.domain.ArenaName.parse(a.displayName) }.isFailure) add(SetupIssue.NAME)
         if (!worldExists(a.world)) add(SetupIssue.WORLD)
         if (!draft.boundaryReady) add(SetupIssue.BOUNDARY)
         val points = listOf(a.center, a.protectedRegion.corner1, a.protectedRegion.corner2)
         if (points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() } ||
             !a.radius.isFinite() || a.radius <= 0 || a.radius > 256 ||
-            !a.movingSquareSize.isFinite() || a.movingSquareSize <= 0) add(SetupIssue.GEOMETRY)
+            !a.movingSquareSize.isFinite() || a.movingSquareSize <= 0 ||
+            (a.captureFootprint != null && a.fixedFootprint() == null)) add(SetupIssue.GEOMETRY)
         if (a.durationSeconds <= 0 || a.durationSeconds > 86400 || a.captureSeconds <= 0 ||
             (a.family != "moving" && a.captureSeconds > a.durationSeconds)) add(SetupIssue.TIMING)
         if (a.worldGuardRegion != null) {

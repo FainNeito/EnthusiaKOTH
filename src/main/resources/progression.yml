@@ -1,7 +1,11 @@
 # Inactive until TEST. Enabling also requires reward-protection.enabled in config.yml.
 enabled: false
 # Fixed EVENT pool, divided among qualifying contributors. No legacy reward commands
-# run when progression is enabled. Money uses cents (100 cents = one currency unit).
+# run when enabled=true. Money uses cents (100 cents = one currency unit).
+# Optional, separate tag-only companion: keep enabled=false to retain the normal prize.
+# Requires verified reward protection, arena rotation and matching EnthusiaTags collection.
+# Do not activate on the manually started opener. See docs/cosmetic-track.md.
+cosmetic-track: false
 pool-cents: 0
 package-units: 0
 contribution-percent: 10.0
@@ -30,15 +34,8 @@ challenges:
     days: 14
     seconds: 10800
     tag: ''
-  sovereign_blade:
-    wins: 100
-    opponents: 25
-    arenas: 4
-    days: 30
-    seconds: 43200
-    tag: ''
-    lore-definition: ''
-    exclusive: true
+  # Crown of Sorrow is a future quest, excluded from the first KOTH release.
+  # Preserve this legacy ID and values for saved-policy compatibility.
   sovereign_crown:
     wins: 150
     opponents: 35

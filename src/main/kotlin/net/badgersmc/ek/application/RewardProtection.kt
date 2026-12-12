@@ -7,6 +7,8 @@ import java.util.UUID
 
 data class RewardProtectionConfig(
     val enabled: Boolean = false,
+    /** False lets an unopposed capture win and pay, and count for progression. */
+    val requireOpposition: Boolean = true,
     val minimumOppositionSeconds: Int = 30,
     val minimumAccountAgeDays: Int = 7,
     val minimumPlaytimeMinutes: Int = 120,
@@ -23,6 +25,14 @@ interface RewardProtectionStore {
     fun reserve(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
                 now: Instant, config: RewardProtectionConfig, detail: String): Boolean
     fun reject(eventId: UUID, arena: String, now: Instant, reason: String)
+}
+
+/** A refusal is not always a policy limit: never infer a repeat from a duplicate ID or I/O error. */
+enum class ReservationOutcome { ACCEPTED, REPEATED_OPPONENT, DUPLICATE }
+
+interface DetailedRewardProtectionStore : RewardProtectionStore {
+    fun reserveOutcome(eventId: UUID, arena: String, winner: Set<String>, opponents: Set<String>,
+                       now: Instant, config: RewardProtectionConfig, detail: String): ReservationOutcome
 }
 
 /** Match identities are fixed; alliance edges only grow during a match. */

@@ -19,6 +19,18 @@ Reconciled 2026-10-09 against fetched canonical main `2ad0b693caaaf2ce5011579152
 
 ## Remaining integration and configuration
 
+- [x] PAPI-001..004: formatted current/next/arena names, controller capture percentage and capture time remaining, with private visibility and explicit no-target mode semantics. See [display-placeholders.md](display-placeholders.md).
+- [ ] Accept these placeholders in TEST displays/holograms after installation, including native RGB/emoji rendering and private/playerless visibility.
+
+- [x] HOOK-001..005: configurable Discord embeds, cancellation/no-winner messages and event-owned editable live status implemented; local tests/manual review passed. Hosted checks/source delivery are recorded on the PR; see [discord-webhooks.md](discord-webhooks.md). Real Discord acceptance remains separate.
+- [x] User confirmed TEST webhook delivery, start role ping and live updates editing the same message on 2026-10-10. The winner flow exposed duplicate result output.
+- [x] HOOK-006..007: optional start-only Discord role mention with explicit allowlist; local tests and manual review passed. See [discord-start-role.md](discord-start-role.md). TEST notification acceptance confirmed by user.
+- [x] HOOK-008..009: finalize one live message and post a result only as fallback; see [discord-single-result.md](discord-single-result.md) for regression evidence.
+- [ ] Accept corrected winner/cancellation/no-winner output on TEST after installing the correction; current server acceptance applies to the previous build.
+
+- [x] NAME-001..004: optional arena display names in Area setup, atomic persistence and player presentation, with stable IDs for schedules/stats/challenges and duplicate-label-safe display ownership. See [arena-names.md](arena-names.md) for source/local evidence and deferred TEST acceptance.
+- [x] NAME-005..008: color/hex/emoji arena labels, scoped Minecraft rendering, plain Discord labels and visible-character validation. See [arena-name-formatting.md](arena-name-formatting.md) for local/source evidence and deferred native glyph acceptance.
+
 - [x] Implement flow cleanup: enchanted wooden selection axe, compact /ekoth hub/help, Area → Rules → Review with save/discard guards, consistent progression navigation and owner-registered /rewards KOTH menu API. See flow-cleanup.md for local/source proof and remaining TEST gates.
 - [ ] Merge matching EnthusiaTags navigation PR and verify both installed versions before TEST acceptance of /rewards → KOTH.
 
@@ -27,7 +39,7 @@ Reconciled 2026-10-09 against fetched canonical main `2ad0b693caaaf2ce5011579152
 - [ ] Accept arena identities/geometry and attainable challenge requirements; draft relics require four distinct arenas.
 - [ ] Calibrate opposition, age/playtime, repeated opponents, scoring floor and optional roster/start gates on TEST. Protection/progression remain disabled until then.
 - [ ] Select event currency/item budgets and balanced package definitions; verify actual guild XP command/amount.
-- [ ] Register/check tags, prepare genuine FainNeito signed/tracked sword and helmet LoreItems templates, and accept Java/Bedrock helmet visuals.
+- [ ] Register/check tags, prepare the genuine helmet LoreItems template, and accept Java/Bedrock helmet visuals.
 - [ ] Recheck canonical source, network pins, clean artifact versions/hashes and runtime APIs before activation.
 
 ## Deferred TEST and player acceptance
@@ -55,11 +67,8 @@ Evidence: priorities-verification.md, arena-setup-verification.md, expansion-ver
 - [ ] TEST calibration: contest boundaries, holds/restart/review permissions, budgets across allied aliases/UTC rollover, renamed/copied/displaced hills, delayed preflight failure/refunds and Java/Bedrock result menus. No server testing performed here.
 - [x] Update network PR #171 to merged integrity source and verify public/local combined build at `2708f8f`. Follow-up readiness pin/head checks and maintainer merge remain separate gates.
 
-## FORMAT-001 Menu presentation
-Spec: WHEN KOTH progression is browsed THE SYSTEM SHALL use the production rewards frame and 21 reserved content slots without changing provider-owned claims or advancement evidence.
-Proof: frame/page mapping regression; existing owner and permission tests retained.
-Engine: infrastructure presentation only. SPEAR helpers absent in this repository; this task records the phases explicitly.
+## FORMAT-001: reachable progression rewards
 
-FORMAT-001 Prove: observed compilation regression for missing ProgressionLayout in format-red.log. Engine: framed 21-slot mapping with 45 Back, 46 Tags, 47 Previous, 49 Page, 51 Next, 52 Rewards, 53 Close. Advancements guidance opens no grant path. Arch: presentation remains in Bukkit infrastructure; existing ProgressionClaims/SQL/projection unchanged. Refine: full verification pending.
-FORMAT-001 Refine: clean test/shadowJar passes; final mapped-action regression passes; existing owner/permission/claim suites retained. No server upload or production activation. Mobile preview uses illustrative items; native Java/Bedrock acceptance pending.
-FORMAT-001 Package-choice refinement: choices now pass their page into the same menu. ProgressionPackagePagingTest drives the actual private menu/navigation with item presentation stubbed because standalone Paper has no registry; 23 options expose a second page with the last two actions, and navigation never calls SQL choose. Focused proof and final full test/shadowJar pass:333 total,331 pass,2 provider-only skips. No historical runtime red claim for this refinement.
+Use the 21-entry Rewards frame for challenges, claims, package choices and results. Keep the classic seven-button KOTH home, staff history and the permanent-choice confirmation. The body and callbacks share the same clamped page. Navigation must never select a package or substitute a different owner's claim.
+
+Verification: ProgressionLayoutTest checks the reserved slots. ProgressionPackagePagingTest enters through the claims command, turns pages, cancels and returns to the second page, then selects package 23 only at confirmation. ArenaStartAccessTest retains the classic home and staff-only routes. ProgressionMenuInteractionTest rechecks ownership, top inventory and permissions on the next tick. No new command, data migration or award.
