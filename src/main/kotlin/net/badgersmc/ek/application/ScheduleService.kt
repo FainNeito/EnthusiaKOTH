@@ -297,6 +297,22 @@ class ScheduleService(
         return firstWithin(2) ?: if (cfg.schedule.blitz.enabled) firstWithin(8) else null
     }
 
+    /** Static opportunities, not a promise that a match will have enough qualifying players. */
+    internal fun upcomingRewardArenas(policy: ProgressionPolicy): Set<String> {
+        val cfg = cfgLoader()
+        if (!cfg.schedule.enabled || !cfg.locks.state.allows(EventKind.SCHEDULED)) return emptySet()
+        val now = clock.instant()
+        val loaded = arenas()
+        val opposition = maxOf(policy.minimumOppositionSeconds, cfg.rewardProtection.minimumOppositionSeconds)
+        return occurrencesBetween(now, now.plus(Duration.ofDays(8)), cfg, loaded).asSequence()
+            .filter { it.instant.isAfter(now) }
+            .filter { occurrence ->
+                val arena = loaded[occurrence.arenaId] ?: return@filter false
+                val seconds = if (BlitzRound.parse(occurrence.id) != null) cfg.schedule.blitz.roundSeconds else arena.durationSeconds
+                seconds >= policy.minimumScoringSeconds && seconds >= opposition
+            }.map { it.arenaId }.toSet()
+    }
+
     /** The next start in one arena, from the full schedule so rotations stay as they really run. */
     fun nextStartFor(arenaId: String): ScheduledOccurrence? {
         val now = clock.instant()

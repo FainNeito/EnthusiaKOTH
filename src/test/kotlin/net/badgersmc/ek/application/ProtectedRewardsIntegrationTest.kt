@@ -113,6 +113,33 @@ class ProtectedRewardsIntegrationTest {
             it.oppositionSeconds==30 && it.contributions.filter { c -> c.eligible }.map { c -> c.player }.toSet()==ids.take(2).toSet() },any()) }
         verify(exactly=0) { Bukkit.dispatchCommand(any(),any()); guilds.depositToVault(any(),any(),any()) }
     }
+    @Test fun cosmeticCompanionRetainsOneOrdinaryJournalAndOnlyWinnerContributors() {
+        val sink=mockk<MatchProgressionSink>(relaxed=true)
+        game(sink, CosmeticTrack.optIn(ProgressionPolicy()))
+        verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
+        verify(exactly=1) { Bukkit.dispatchCommand(any(),any()) }
+        verify(exactly=1) { sink.complete(match { m ->
+            m.contributions.filter { it.eligible }.map { it.player }.toSet() == ids.take(2).toSet()
+        }, match { it.cosmeticTrack && it.poolCents==0L && it.guildXpCommand.isEmpty() }) }
+        verify(exactly=0) { guilds.depositToVault(b,any(),any()) }
+    }
+
+    @Test fun optionalLegacyOppositionNeverLoosensCosmeticRequirements() {
+        val sink=mockk<MatchProgressionSink>(relaxed=true)
+        every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
+        game(sink, CosmeticTrack.optIn(ProgressionPolicy()), RewardProtectionConfig(enabled=true,requireOpposition=false))
+        verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
+        verify(exactly=1) { sink.complete(match { it.opponents.isEmpty() },match { it.minimumOppositionSeconds == 120 }) }
+    }
+
+    @Test fun aCosmeticProviderFailureDoesNotSuppressOrdinaryPrizes() {
+        val sink=mockk<MatchProgressionSink>()
+        every { sink.complete(any(), any()) } throws IllegalStateException("provider down")
+        game(sink, CosmeticTrack.optIn(ProgressionPolicy()))
+        verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
+        verify(exactly=1) { Bukkit.dispatchCommand(any(),any()) }
+    }
+
     @Test fun `membership event invalidates earned contributor even when back in original guild`() {
         val sink=mockk<MatchProgressionSink>(relaxed=true)
         game(sink,ProgressionPolicy(enabled=true,minimumScoringSeconds=1,minimumOppositionSeconds=30)) { it.membershipChanged(ids[0]) }

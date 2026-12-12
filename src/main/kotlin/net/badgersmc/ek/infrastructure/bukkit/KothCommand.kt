@@ -2,6 +2,8 @@ package net.badgersmc.ek.infrastructure.bukkit
 
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
+import net.badgersmc.ek.infrastructure.i18n.serverFirstLine
+import net.badgersmc.ek.infrastructure.lumaguilds.winnerName
 import net.badgersmc.ek.application.CancellationReason
 import net.badgersmc.ek.application.FlareService
 import net.badgersmc.ek.application.KothService
@@ -625,6 +627,7 @@ class KothCommand(
             periods = { listOfNotNull("daily", "weekly", "season".takeIf { cfgLoader().seasonStart != null }, "lifetime") },
             name = ::formatStatUser,
             head = ::leaderboardHead,
+            first = ::lifetimeFirst,
             art = {
                 when (plugin.config.getString("leaderboards.dialog-art", "auto")?.lowercase()) {
                     "on", "true" -> true
@@ -651,6 +654,13 @@ class KothCommand(
         return Component.`object`(head.build())
     }
 
+    private fun lifetimeFirst(side: LeaderboardSide): Component? {
+        val mode = if (side == LeaderboardSide.GUILDS) TeamMode.GUILD else TeamMode.SOLO
+        val first = stats.serverFirst(mode) ?: return null
+        val current = runCatching { guilds.winnerName(first.winner) }.getOrNull()
+        return first.serverFirstLine(current, cfgLoader().timezone)
+    }
+
     private fun top(sender: CommandSender, page: Int, period: String = "lifetime") {
         if (sender is Player) {
             if (period != "lifetime" && net.badgersmc.ek.application.LeaderboardWindow.forPeriod(period, java.time.Instant.now(), cfgLoader().timezone, cfgLoader().seasonStart) == null) {
@@ -666,6 +676,7 @@ class KothCommand(
         val selected = page.coerceIn(1, maximum)
         sender.sendMessage(lang.msg("command.top.header"))
         sender.sendMessage(lang.msg("staff.standings", "value" to period))
+        if (period == "lifetime") LeaderboardSide.entries.mapNotNull(::lifetimeFirst).forEach { sender.sendMessage(it) }
         wins.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).drop((selected - 1) * 10).take(10)
             .forEachIndexed { offset, entry ->
                 sender.sendMessage(

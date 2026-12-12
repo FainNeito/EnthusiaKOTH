@@ -36,6 +36,7 @@ class ProgressionController(
     private val service:KothService, private val cfg:()->EnthusiaKothConfig, private val arenas:()->Map<String,KothArena>,
     private val regions:WorldGuardRegionService, private val guilds:LumaGuildsAdapter,
     private val plugin:JavaPlugin,
+    private val scheduledHills: (ProgressionPolicy) -> Set<String>? = { null },
 ):Listener, KothRewardsMenuV1 {
     override fun open(player:java.util.UUID,page:String):Boolean {
         if (!plugin.isEnabled || !Bukkit.isPrimaryThread() || page !in setOf("home","challenges","claims","results")) return false
@@ -85,6 +86,7 @@ class ProgressionController(
     fun readiness():List<String> = buildList {
         val p=settings.policy()
         add("Progression: ${if(p.enabled) "enabled" else "disabled pending TEST"}; protection=${cfg().rewardProtection.enabled}")
+        if (p.cosmeticTrack) add("Tag-only companion: legacy prize journal retained; no progression money, items or XP.")
         add("Guild alliance API: ${if(runCatching { guilds.protectionRoster() != null }.getOrDefault(false)) "available" else "unavailable - no verified credit"}")
         add("LoreItems queue=${claims.loreAvailable()}; durable Tags=${claims.tagsAvailable()}")
         addAll(claims.definitionIssues(p))
@@ -96,7 +98,8 @@ class ProgressionController(
             val overlap=arenas().values.filter { it.id != a.id && EventConcurrency.overlaps(a,it) }.map { it.id }
             add("${a.id}: world=$loaded; WorldGuard=${region ?: "cuboid"}; schedules=${a.schedule.size}; possible overlap=$overlap")
         }
-        add("Exclusive definitions: ${p.challenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
+        add("Exclusive definitions: ${p.releaseChallenges.filter { it.exclusive }.joinToString { "${it.id}=${if(it.loreDefinition.isBlank()) "inactive" else "template must be inspected in TEST"}" }}")
+        add("${LegacyCrownClaimPolicy.DISPLAY_NAME}: held for a later release.")
         add("Lore templates, Signature authenticity, item texture and XP command are manual TEST gates.")
     }
     private fun eligibility(sender:CommandSender):List<String> = buildList {
@@ -108,13 +111,30 @@ class ProgressionController(
         add("Inactive until TEST: ${!p.enabled}. Basic legacy contributor threshold remains ${cfg().fairness.contributorMinimumPercent}%.")
         if(sender is Player) add("Observed roster history: ${store.rosterAge(sender.uniqueId,java.time.Instant.now())?.let { "$it seconds since last change" } ?: "unknown"}")
     }
+    // Match the physical center used for progression. Repeating a mode or alias is not a new hill.
+    private fun activeObjectives(policy: ProgressionPolicy): CosmeticTrack.Rotation {
+        val config = cfg()
+        val centers = arenas().values.asSequence().filter { arena ->
+            config.arenas[arena.id]?.enabled != false && Bukkit.getWorld(arena.zone.worldName) != null &&
+                (!policy.integrity.requireReadiness || arena.id in policy.integrity.acceptedArenas)
+        }.associate { arena ->
+            val zone = arena.zone
+            val center = listOf(zone.minX + zone.maxX, zone.minY + zone.maxY, zone.minZ + zone.maxZ)
+            arena.id to (zone.worldName to center.map { java.math.BigDecimal.valueOf(it / 2).setScale(3, java.math.RoundingMode.HALF_UP) })
+        }
+        val locks = config.locks.state
+        val dynamic = (config.manualStart.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.PLAYER_COMMAND)) ||
+            (config.flares.enabled && locks.allows(net.badgersmc.ek.domain.EventKind.FLARE))
+        return CosmeticTrack.rotation(centers, runCatching { scheduledHills(policy) }.getOrNull(), dynamic)
+    }
+
     private fun open(player:Player,page:String,index:Int=0) {
         val entries=mutableListOf<MenuEntry>()
         val actions=mutableMapOf<Int,()->Unit>()
         fun add(entry:MenuEntry, action:(()->Unit)?=null) { action?.let { actions[entries.size]=it }; entries+=entry }
         when(page) {
             "home" -> {
-                val ready=store.claims(player.uniqueId).count { it.status=="PENDING" }
+                val ready=store.playerClaims(player.uniqueId).count { it.status=="PENDING" }
                 add(entry(Material.DIAMOND_SWORD,"Challenges",listOf(text("Long-term goals and exclusive prizes."),hint("Click to see your progress")))) { open(player,"challenges") }
                 add(entry(Material.CHEST,"Your rewards",listOfNotNull(text("Claim what you have earned."),
                     if(ready>0) line("Ready to claim",ready) else null,hint("Click to open")),glow=ready>0)) { open(player,"claims") }
@@ -123,12 +143,11 @@ class ProgressionController(
                     text("Allies don't count as opponents."),text("Private tests never count."),hint("Click for the full rules")))) {
                     player.closeInventory(); eligibility(player).forEach { player.sendMessage(it) }
                 }
-                add(entry(Material.BEACON,"Arenas",listOf(text("Browse arenas and see what's running."),hint("Click to open")))) { player.performCommand("ekoth gui view") }
-                if (cfg().manualStart.enabled && player.hasStartTier()) {
-                    add(entry(Material.LIME_BANNER,"Start a KOTH",listOf(text("Choose an arena and team mode."),hint("Click to open")))) {
-                        if (cfg().manualStart.enabled && player.hasStartTier()) player.performCommand("ekoth gui")
-                        else open(player,"home")
-                    }
+                val canStart = cfg().manualStart.enabled && player.hasStartTier()
+                val arenaDescription = if (canStart) "See what's running or start an arena." else "Browse arenas and see what's running."
+                add(entry(Material.BEACON,"Arenas",listOf(text(arenaDescription),hint("Click to open")))) {
+                    val stillAllowed = canStart && cfg().manualStart.enabled && player.hasStartTier()
+                    player.performCommand(if (stillAllowed) "ekoth gui" else "ekoth gui view")
                 }
                 add(entry(Material.CLOCK,"Schedule",listOf(text("When the next events start."),hint("Click to show in chat")))) {
                     player.closeInventory(); player.performCommand("ekoth schedule")
@@ -154,11 +173,14 @@ class ProgressionController(
                         line("Winner",winnerName(m.winner)),line("Result",MenuStyle.label(m.detail.substringBefore(';').ifBlank { "-" })),
                         hint("Click to print the full report")))) { player.closeInventory(); command(player,arrayOf("reports",m.id)) }
             }
-            "claims" -> store.claims(player.uniqueId).forEach { c ->
+            "claims" -> store.playerClaims(player.uniqueId).forEach { c ->
                 val pending=c.status=="PENDING"
                 val (statusText,statusColor)=claimStatus(c.status)
+                val bundle = CosmeticTrack.describes(c)
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
-                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",MenuStyle.label(c.value)),
+                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
+                    bundle?.let { text(it.effects) },
+                    bundle?.extra?.let(::text),
                     Component.text("Status: ",MenuStyle.MUTED).append(Component.text(statusText,statusColor)),
                     c.detail.takeIf { it.isNotBlank() }?.let(::text),
                     hint(when { c.kind=="CHOICE" && pending -> "Click to choose a package"; pending -> "Click to claim"; else -> "Click to check delivery" })),
@@ -169,14 +191,22 @@ class ProgressionController(
             }
             else -> {
                 val progress=store.progress(player.uniqueId)
-                settings.policy().challenges.forEach { rule ->
+                val policy = settings.policy()
+                val rotation = if (policy.cosmeticTrack) activeObjectives(policy) else null
+                val bundlesReady = !policy.cosmeticTrack || claims.definitionIssues(policy).isEmpty()
+                policy.releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
+                    val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
-                        Component.text(MenuStyle.label(rule.id),MenuStyle.GOLD),listOf(
+                        Component.text(bundle?.title ?: MenuStyle.label(rule.id),MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Wins",rule.wins),line("Different opponents",rule.opponents),line("Different arenas",rule.arenas),
                             line("Separate days",rule.days),line("Time scoring",MenuStyle.duration(rule.seconds)),Component.empty(),
-                            if(!rule.exclusive) text("Every player can earn this.")
+                            bundle?.let { text("Tag + " + it.effects) },
+                            bundle?.extra?.let(::text),
+                            if (bundle != null && !bundlesReady) text("Collection offline. Earned claims are kept.")
+                            else if(bundle != null && rotation != null) text(CosmeticTrack.availability(rule, rotation, cfg().rewardProtection.enabled, percent == 100))
+                            else if(!rule.exclusive) text("Every player can earn this.")
                             else Component.text(when(store.exclusiveOwner(rule.id)) {
                                 null -> "Only one player can ever earn this."
                                 player.uniqueId -> "You earned this. No one else can."
@@ -194,7 +224,7 @@ class ProgressionController(
         val title=when(page) { "home" -> "KOTH"; "claims" -> "Your KOTH rewards"; "results" -> "Your match results"; "history" -> "Match history"; else -> "KOTH challenges" }
         menu(player,title,page=="history",entries,actions,index,
             { open(player,page,it) }, { if(page=="home") player.closeInventory() else open(player,"home") },
-            if(page=="home") "Close" else "Back", balanceRows=page=="home")
+            if(page=="home") "Close" else "Back")
     }
     private fun choose(player:Player,c:ProgressionClaim) {
         val options=store.options(c.id,player.uniqueId)
@@ -219,15 +249,14 @@ class ProgressionController(
         player.openInventory(holder.backing)
     }
     /** Entries sit inside a one-slot border, seven to a row, with a footer row for page controls. */
-    private fun menu(player:Player,title:String,staff:Boolean,entries:List<MenuEntry>,allActions:Map<Int,()->Unit>,index:Int,next:(Int)->Unit,back:()->Unit,backName:String,balanceRows:Boolean=false) {
+    private fun menu(player:Player,title:String,staff:Boolean,entries:List<MenuEntry>,allActions:Map<Int,()->Unit>,index:Int,next:(Int)->Unit,back:()->Unit,backName:String) {
         val pages=((entries.size+PAGE_SIZE-1)/PAGE_SIZE).coerceAtLeast(1)
         val page=index.coerceIn(0,pages-1)
         val shown=entries.drop(page*PAGE_SIZE).take(PAGE_SIZE)
         val rows=(2+(shown.size+6)/7).coerceIn(3,6)
         val footer=(rows-1)*9
         val actions=mutableMapOf<Int,()->Unit>()
-        val slots=if (balanceRows) centeredMenuSlots(shown.size, rowWidth=7, firstRow=1)
-            else shown.indices.map { 9*(1+it/7)+1+it%7 }
+        val slots=shown.indices.map { 9*(1+it/7)+1+it%7 }
         shown.indices.forEach { i -> allActions[page*PAGE_SIZE+i]?.let { actions[slots[i]]=it } }
         if(page>0) actions[footer]={ next(page-1) }
         if(page+1<pages) actions[footer+8]={ next(page+1) }
@@ -269,7 +298,7 @@ class ProgressionController(
         else -> Triple(Material.GRAY_DYE,"Older match",MenuStyle.MUTED)
     }
     private fun claimIcon(kind:String)=when(kind) { "MONEY" -> Material.GOLD_INGOT; "LORE" -> Material.ENCHANTED_BOOK; "CHOICE" -> Material.BUNDLE; else -> Material.PAPER }
-    private fun claimKind(value:String)=when(value) { "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
+    private fun claimKind(value:String)=when(value) { CosmeticTrack.CLAIM_KIND -> "Tag + cosmetics"; "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
     private fun claimStatus(value:String):Pair<String,net.kyori.adventure.text.format.TextColor> = when(value) {
         "PENDING" -> "Ready to claim" to MenuStyle.GOLD; "SENDING" -> "Being delivered" to MenuStyle.GOLD
         "QUEUED" -> "Queued for delivery" to MenuStyle.GOLD; "REVIEW" -> "Waiting for staff review" to MenuStyle.GOLD
