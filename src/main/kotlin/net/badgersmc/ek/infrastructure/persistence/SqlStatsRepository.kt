@@ -24,6 +24,10 @@ class SqlStatsRepository(
 
     private val firsts = ConcurrentHashMap<TeamMode, ServerFirst>()
     internal val blitzPioneer = BlitzPioneerLedger(dataSource)
+    private val honors = KothHonorLedger(dataSource)
+
+    internal fun advancementHonors(): KothHonors =
+        honors.snapshot(serverFirst(TeamMode.GUILD), serverFirst(TeamMode.SOLO), blitzPioneer.title)
 
     fun serverFirst(mode: TeamMode): ServerFirst? = firsts[mode]
 
@@ -33,15 +37,21 @@ class SqlStatsRepository(
     }
 
     /** True only for the transaction creating this slot. Never announce from a lookup or during recovery. */
-    internal fun recordCandidate(candidate: ServerFirst): Boolean =
-        writeWin(candidate.eventId, candidate.winner.storageKey(), candidate.arenaId, candidate.wonAt, candidate)
+    internal fun recordCandidate(candidate: ServerFirst): Boolean = recordRecognition(candidate, true, emptySet())
+
+    internal fun recordRecognition(result: ServerFirst, firstAvailable: Boolean, contributors: Set<UUID>): Boolean =
+        writeWin(result.eventId, result.winner.storageKey(), result.arenaId, result.wonAt,
+            result.takeIf { firstAvailable }, contributors)
 
     /**
      * The event ID fences the journal and all three counters in the same SQLite transaction.
      * Pre-journal wins retain their undated baseline; replaying an existing event never adds a win.
      */
     @Synchronized
-    private fun writeWin(eventId: UUID, entityKey: String, arenaId: String, at: Instant, candidate: ServerFirst?): Boolean {
+    private fun writeWin(
+        eventId: UUID, entityKey: String, arenaId: String, at: Instant,
+        candidate: ServerFirst?, contributors: Set<UUID> = emptySet(),
+    ): Boolean {
         val arena = ArenaKey(entityKey, arenaId.lowercase())
         val family = FamilyKey(entityKey, familyResolver(arenaId).lowercase())
         dataSource.connection.use { connection ->
@@ -71,6 +81,14 @@ class SqlStatsRepository(
                 val totalWins = incrementCounter(connection,
                     "INSERT INTO koth_totals(entity_key, wins) VALUES(?, ?) ON CONFLICT(entity_key) DO UPDATE SET wins = MAX(koth_totals.wins + 1, excluded.wins) RETURNING wins",
                     listOf(entityKey), totalCache[entityKey] ?: 0)
+                if (contributors.isNotEmpty()) {
+                    try {
+                        honors.capture(connection, eventId, entityKey, contributors)
+                    } catch (failure: Exception) {
+                        // The optional display cannot veto a legitimate win or trigger a reward retry.
+                        logger("KOTH personal honor evidence unavailable for $eventId; do not infer from membership", failure)
+                    }
+                }
                 connection.commit()
                 arenaCache[arena] = arenaWins
                 familyCache[family] = familyWins
@@ -119,6 +137,9 @@ class SqlStatsRepository(
             }
             firsts.clear()
             firsts.putAll(ServerFirstLedger.load(connection))
+            runCatching { honors.init(connection) }.onFailure {
+                logger("Unable to initialize KOTH advancement evidence; do not reconstruct a guild roster", it)
+            }
             backfillTotals(connection)
         }
         migrationOutcome = legacyStatsFile?.let { file ->

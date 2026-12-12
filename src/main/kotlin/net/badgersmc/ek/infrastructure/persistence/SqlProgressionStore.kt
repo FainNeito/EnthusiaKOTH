@@ -22,6 +22,9 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
     }
     private data class Cached(val policy:ProgressionPolicy,val revision:Long,val value:Map<String,Int>)
     private val revision=java.util.concurrent.atomic.AtomicLong()
+    private val cosmetics = KothCosmeticReceipts(source)
+    internal fun hasCosmeticHistory() = cosmetics.hasHistory(revision.get())
+    internal fun cosmeticReceipts(player: UUID) = cosmetics.read(player, revision.get())
     private val progressCache=object:LinkedHashMap<UUID,Cached>(512,0.75f,true) {
         override fun removeEldestEntry(eldest:MutableMap.MutableEntry<UUID,Cached>?) = size>512
     }
@@ -180,7 +183,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         c.prepareStatement("UPDATE koth_claims SET status=?,detail=? WHERE id=? AND player=? AND status=?").use { s ->
             s.setString(1,to); s.setString(2,detail.take(1000)); s.setString(3,id); s.setString(4,player.toString()); s.setString(5,from); s.executeUpdate()==1
         }
-    }
+    }.also { changed -> if (changed && id.startsWith("challenge:")) cosmetics.invalidate(player) }
     fun recoverIdempotentClaims() = source.connection.use { c ->
         c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG','${CosmeticTrack.CLAIM_KIND}') AND $notDeferredCrownClaim").use {
             it.bindDeferredCrownPrefix(1)

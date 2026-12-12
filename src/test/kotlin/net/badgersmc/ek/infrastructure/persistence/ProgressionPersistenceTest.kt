@@ -23,6 +23,55 @@ class ProgressionPersistenceTest {
             at=at.plusSeconds(86400L * index), contributions=listOf(MatchContribution(player,"guild:win",432,true)))
     }
 
+    @Test fun advancementReceiptsRequireAnApprovedAwardAndConfirmedTagDelivery() {
+        val ds = source()
+        val player = UUID.randomUUID()
+        val cfg = CosmeticTrack.optIn(ProgressionPolicy())
+        val store = SqlProgressionStore(ds) { cfg }.apply { init() }
+        val m = cosmeticMatch(player, 0)
+        accept(ds, m)
+        assertFalse(store.hasCosmeticHistory())
+        assertTrue(store.cosmeticReceipts(player).isEmpty())
+        store.complete(m)
+        assertTrue(store.hasCosmeticHistory())
+        assertEquals(mapOf("first_ascent" to false), store.cosmeticReceipts(player))
+        val claim = store.playerClaims(player).single()
+        assertTrue(store.transition(claim.id, player, "PENDING", "SENDING"))
+        assertFalse(store.cosmeticReceipts(player).getValue("first_ascent"))
+        assertTrue(store.transition(claim.id, player, "SENDING", "PENDING", "provider offline"))
+        assertFalse(store.cosmeticReceipts(player).getValue("first_ascent"))
+        assertTrue(store.transition(claim.id, player, "PENDING", "SENDING"))
+        assertTrue(store.transition(claim.id, player, "SENDING", "GRANTED"))
+        assertTrue(store.cosmeticReceipts(player).getValue("first_ascent"))
+        assertTrue(store.cosmeticReceipts(UUID.randomUUID()).isEmpty())
+        store.complete(m)
+        fun fresh() = SqlProgressionStore(ds) { ProgressionPolicy() }.apply { init() }
+        val offline = fresh()
+        assertNull(offline.progress(player))
+        assertEquals(mapOf("first_ascent" to true), offline.cosmeticReceipts(player))
+        assertEquals("GRANTED", offline.claims(player).single().status)
+
+        // Negative fixtures only. Never treat malformed, third-party or disputed history as an unlock.
+        fun sql(query: String) { ds.connection.use { c -> c.createStatement().use { it.execute(query) } } }
+        for (query in listOf(
+            "UPDATE koth_claims SET kind='TAG'",
+            "UPDATE koth_claims SET kind='KOTH_TAG',value='koth_veteran'",
+            "UPDATE koth_claims SET value='koth_first_ascent',status='FAILED'",
+            "UPDATE koth_match_decisions SET status='HELD'",
+            "UPDATE koth_claims SET status='GRANTED'",
+            "UPDATE koth_match_decisions SET status='REJECTED'",
+            "UPDATE koth_reward_audit SET accepted=0",
+            "UPDATE koth_match_decisions SET status='APPROVED'",
+            "UPDATE koth_matches SET origin='PRIVATE_TEST'",
+            "UPDATE koth_reward_audit SET accepted=1",
+            "UPDATE koth_match_players SET eligible=0",
+            "UPDATE koth_matches SET origin='SCHEDULED'",
+        )) {
+            sql(query)
+            assertTrue(fresh().cosmeticReceipts(player).isEmpty(), query)
+        }
+    }
+
     @Test fun cosmeticTrackAwardsOnlyThreeOneTimeTagsAndSurvivesReplayAndRestart() {
         val ds = source()
         val cfg = CosmeticTrack.optIn(ProgressionPolicy(challenges = listOf(rule().copy(id="sovereign_crown"))))
@@ -37,6 +86,8 @@ class ProgressionPersistenceTest {
                 else -> setOf("koth_first_ascent","koth_contender","koth_veteran")
             }
             assertEquals(expected,store.playerClaims(p).map { it.value }.toSet())
+            assertEquals(expected, store.cosmeticReceipts(p).keys.map { "koth_$it" }.toSet())
+            assertTrue(store.cosmeticReceipts(p).values.none { it })
         }
         val restarted=SqlProgressionStore(ds) { cfg }; restarted.init()
         assertEquals(3,restarted.playerClaims(p).size)

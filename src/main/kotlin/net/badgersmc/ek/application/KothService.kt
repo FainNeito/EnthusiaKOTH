@@ -841,6 +841,13 @@ class KothService(
             logger("KOTH ${event.id} legacy payout journal unavailable; no payout will be dispatched", e); false
         }
         val winner = protectedWinner(event, candidate.takeIf { enoughSides })
+        // Snapshot the winning contributors before lifecycle listeners run. This also works on
+        // a public manual opener, where ordinary cosmetic progression is deliberately disabled.
+        val witnesses = if (winner?.mode == TeamMode.GUILD && !event.isPrivateTest &&
+            (event.id in pioneerRounds || (cfgLoader().serverFirstsEnabled && stats.serverFirst(TeamMode.GUILD) == null))) {
+            protectedMatches[event.id]?.honorContributors(winner,
+                event.scoringParticipation.eligible(winner, cfgLoader().fairness.contributorMinimumPercent)).orEmpty()
+        } else emptySet()
         if (ownsLegacyPayout && winner == null) runCompletionStep(event, "legacy payout withheld") { legacyRewards!!.withhold(event.id) }
         val unranked = ledger != null && winner == null && withheldReasons[event.id] in
             setOf("INSUFFICIENT_SIDES", "INSUFFICIENT_OPPOSITION", "REPEATED_OPPONENT")
@@ -908,8 +915,8 @@ class KothService(
                                 else guilds.winnerName(winner)
                             }
                         else null
-                        if (!firstAvailable || result == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
-                        else if (stats.recordCandidate(result)) {
+                        if (result == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
+                        else if (stats.recordRecognition(result, firstAvailable, witnesses)) {
                             runCompletionStep(event, "server-first announcement") {
                                 sendEventMessage(event, result.serverFirstAnnouncement(event.arena.name))
                             }

@@ -1,5 +1,8 @@
 package net.badgersmc.ek.infrastructure.persistence
 
+import net.badgersmc.ek.application.ProtectedMatch
+import net.badgersmc.ek.application.ProtectionRoster
+import net.badgersmc.ek.application.RewardProtectionConfig
 import net.badgersmc.ek.domain.ServerFirst
 import net.badgersmc.ek.domain.TeamId
 import net.badgersmc.ek.domain.TeamMode
@@ -25,6 +28,92 @@ class ServerFirstLedgerTest {
     )
 
     private fun sql(statement: String) = data.connection.use { it.createStatement().use { s -> s.execute(statement) } }
+
+    @Test fun strictContributorEvidenceSurvivesRestartWithoutRosterOrRewardReplay() {
+        val repo = stats()
+        val guild = candidate(TeamMode.GUILD)
+        val solo = candidate(TeamMode.SOLO)
+        val protection = SqlRewardProtectionStore(data).apply { init() }
+        val cfg = RewardProtectionConfig(enabled = true)
+        assertTrue(protection.reserve(guild.eventId, guild.arenaId, setOf(guild.winner.storageKey()),
+            setOf("guild:" + UUID.randomUUID()), guild.wonAt, cfg, "isolated"))
+        val members = List(5) { UUID.randomUUID() }
+        val ally = UUID.randomUUID()
+        val roster = ProtectionRoster(mapOf(guild.winner.id to setOf(ally)),
+            members.associateWith { if (it == members[3]) setOf(ally) else setOf(guild.winner.id) })
+        val match = ProtectedMatch(cfg, TeamMode.GUILD, roster)
+        match.invalidPlayers += members[1]
+        match.ineligibleAccounts += members[2]
+        // #3 is an ally, #4 never scored. Neither should get personal credit.
+        val eligible = match.honorContributors(guild.winner, members.take(4).toSet() + UUID.randomUUID())
+        assertEquals(setOf(members[0]), eligible)
+        assertTrue(match.honorContributors(solo.winner, members.toSet()).isEmpty())
+        assertTrue(ProtectedMatch(cfg, TeamMode.GUILD, null).honorContributors(guild.winner, members.toSet()).isEmpty())
+        assertEquals(KothHonors(), repo.advancementHonors())
+        assertTrue(repo.recordRecognition(guild, true, eligible))
+        assertFalse(repo.recordRecognition(guild, true, setOf(members[4])))
+        assertTrue(repo.recordCandidate(solo))
+        val expected = KothHonors(eligible, solo.winner.id)
+        assertEquals(expected, repo.advancementHonors())
+        val fresh = stats()
+        assertEquals(expected, fresh.advancementHonors())
+        assertFalse(fresh.recordRecognition(guild, true, setOf(members[4])))
+        assertEquals(expected, stats().advancementHonors())
+        assertEquals(2, fresh.allWins().values.sum())
+    }
+
+    @Test fun blockedLifetimeSlotDoesNotCausePermanentScorerTracking() {
+        val guild = candidate(TeamMode.GUILD)
+        val repo = stats()
+        sql("INSERT INTO koth_totals VALUES('guild:legacy', 1)")
+        SqlRewardProtectionStore(data).apply { init() }.reserve(guild.eventId, guild.arenaId,
+            setOf(guild.winner.storageKey()), setOf("guild:other"), guild.wonAt, RewardProtectionConfig(), "protected")
+        assertFalse(repo.recordRecognition(guild, true, setOf(UUID.randomUUID())))
+        assertNull(repo.advancementHonors().firstStandard)
+        data.connection.use { c -> c.createStatement().use { s ->
+            s.executeQuery("SELECT count(*) FROM koth_honor_contributors").use { rs ->
+                assertTrue(rs.next()); assertEquals(0, rs.getInt(1))
+            }
+        } }
+    }
+
+    @Test fun failedContributorWriteDoesNotCancelWinnerOrReplayOptionalProof() {
+        val guild = candidate(TeamMode.GUILD)
+        val repo = stats()
+        val first = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        SqlRewardProtectionStore(data).apply { init() }.reserve(guild.eventId, guild.arenaId,
+            setOf(guild.winner.storageKey()), setOf("guild:other"), guild.wonAt, RewardProtectionConfig(), "protected")
+        sql("CREATE TRIGGER fail_roster BEFORE INSERT ON koth_honor_contributors WHEN NEW.player_id='$second' " +
+            "BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        assertTrue(repo.recordRecognition(guild, true, linkedSetOf(first, second)))
+        assertEquals(1, repo.totalWins(guild.winner.storageKey()))
+        assertEquals(emptySet<UUID>(), repo.advancementHonors().firstStandard)
+        sql("DROP TRIGGER fail_roster")
+        assertFalse(repo.recordRecognition(guild, true, setOf(first, second)))
+        val restart = stats()
+        assertEquals(1, restart.totalWins(guild.winner.storageKey()))
+        assertEquals(guild, restart.serverFirst(TeamMode.GUILD))
+        assertEquals(emptySet<UUID>(), restart.advancementHonors().firstStandard)
+    }
+
+    @Test fun historicalGuildTitleCannotBeBackfilledFromTodaysMembers() {
+        val old = candidate(TeamMode.GUILD)
+        assertTrue(stats().recordCandidate(old))
+        val reopened = stats()
+        assertFalse(reopened.recordRecognition(old, true, setOf(UUID.randomUUID())))
+        assertEquals(KothHonors(firstStandard = emptySet()), reopened.advancementHonors())
+        assertEquals(old, reopened.serverFirst(TeamMode.GUILD))
+    }
+
+    @Test fun missingIndependentEvidencePreservesWinButGivesNoPersonalAward() {
+        val guild = candidate(TeamMode.GUILD)
+        val repo = stats()
+        SqlRewardProtectionStore(data).apply { init() }.reject(guild.eventId, guild.arenaId, guild.wonAt, "rejected")
+        assertTrue(repo.recordRecognition(guild, true, setOf(UUID.randomUUID())))
+        assertEquals(emptySet<UUID>(), repo.advancementHonors().firstStandard)
+        assertEquals(1, repo.totalWins(guild.winner.storageKey()))
+    }
 
     @Test fun `independent slots survive restart replay and arena changes`() {
         val original = stats()
