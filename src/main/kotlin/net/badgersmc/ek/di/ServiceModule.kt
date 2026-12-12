@@ -443,6 +443,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
     private val progressionController = net.badgersmc.ek.infrastructure.bukkit.ProgressionController(
         progressionStore,progressionSettings,progressionClaims,kothService,::config,::arenas,worldGuardRegionService,lumaGuildsAdapter,plugin,
+        scheduledHills = scheduleService::upcomingRewardArenas,
     ).also {
         plugin.server.pluginManager.registerEvents(it,plugin)
         plugin.server.servicesManager.register(net.badgersmc.ek.api.KothRewardsMenuV1::class.java,it,plugin,org.bukkit.plugin.ServicePriority.Normal)
