@@ -57,6 +57,9 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
         require(arena != null && arena.enabled && profile.permits(id, arena.family)) {
             "Weekly roster arena '$id' is missing, disabled or held"
         }
+        require(arena.captureFootprint == null || arena.fixedFootprint() != null) {
+            "Weekly roster arena '$id' has an invalid or non-static capture-footprint"
+        }
     }
     val locations = rotation.map { id ->
         val venue = arenas.getValue(id)

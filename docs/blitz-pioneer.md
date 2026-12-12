@@ -16,6 +16,8 @@ Ordinary per-round payouts, First Standard and First Victor remain separate.
   unique, committed weekly occurrence in sequence and the same frozen plan. Each round
   can have a different arena; a series follows the scheduled slot, not the venue. A
   one-entry roster intentionally repeats the same venue with new ordinal/event IDs.
+  Each round must keep the same scoring rules and capture footprint. A changed
+  floor mask disqualifies the combined series even if the arena ID did not change.
 * Every round requires a protected, ranked objective winner. Private tests, manual starts,
   no play, missing opposition, confirmed repeats and staff cancellations cannot earn it.
   A skipped round disqualifies that series. Keep the existing anti-farming limits.

@@ -83,6 +83,9 @@ internal class OfficialBlitzRound private constructor(
                 for (entry in plan) {
                     val a = cfg.arenas.getValue(entry.arenaId)
                     appendLine("${entry.id}/${a.family}/${a.world}/${a.center}/${a.radius}/${a.captureShape}/${a.alliesHelp}/${a.ignoreFactions}")
+                    // A wall or rule change between rounds must not count as the same contest.
+                    appendLine("${a.captureFootprint}/${a.leaveBehavior}/${a.decayPerSecond}/${a.contestWhenMultipleCappers}")
+                    appendLine("${a.movingSquareSize}/${a.movingSpeedBlocksPerSecond}/${a.captureSpeedBonuses.toSortedMap()}")
                 }
             }
             val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

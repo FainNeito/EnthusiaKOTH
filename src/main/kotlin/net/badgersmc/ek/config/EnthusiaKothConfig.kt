@@ -1,6 +1,7 @@
 package net.badgersmc.ek.config
 
 import net.badgersmc.ek.domain.LockState
+import net.badgersmc.ek.domain.CaptureFootprint
 import net.badgersmc.ek.infrastructure.restriction.RuleSet
 import java.time.ZoneId
 
@@ -153,7 +154,13 @@ data class ArenaConfig(
     val keepExperience: Boolean = true,
     val rewardFamily: String? = null,
     val displayName: String? = null,
-)
+    val captureFootprint: List<*>? = null,
+) {
+    /** A configured but invalid footprint must never turn into a circle or a square. */
+    internal fun fixedFootprint(): CaptureFootprint? =
+        if (captureFootprint == null || family.equals("moving", true)) null
+        else CaptureFootprint.parse(captureFootprint, center.x, center.z, radius)
+}
 
 data class PositionConfig(val x: Double = 0.0, val y: Double = 80.0, val z: Double = 0.0)
 data class ProtectedRegionConfig(val corner1: PositionConfig = PositionConfig(-32.0, -64.0, -32.0), val corner2: PositionConfig = PositionConfig(32.0, 320.0, 32.0))

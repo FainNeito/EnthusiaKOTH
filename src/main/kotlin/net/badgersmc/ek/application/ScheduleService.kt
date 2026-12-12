@@ -29,14 +29,23 @@ class ScheduleService(
     private val arenas: () -> Map<String, KothArena>,
     private val stateStore: ScheduleStateStore,
     private val clock: Clock,
-    private val warningSink: (arenaId: String, minutes: Int) -> Unit,
+    private val warningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
     private val logger: (String) -> Unit,
     private val discordWarningMinutes: () -> Int = { 0 },
     private val discordWarningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
+    private val exactWarningSink: ((arenaId: String, remainingSeconds: Int) -> Unit)? = null,
 ) {
     companion object {
         /** "1 minute" or "N minutes", for the pre-start warning. */
         fun startsIn(minutes: Int): String = if (minutes == 1) "1 minute" else "$minutes minutes"
+
+        internal fun startsInSeconds(seconds: Int): String {
+            val minutes = seconds / 60
+            val rest = seconds % 60
+            if (rest == 0) return startsIn(minutes)
+            val tail = if (rest == 1) "1 second" else "$rest seconds"
+            return if (minutes == 0) tail else "${startsIn(minutes)} $tail"
+        }
 
         internal val MAX_CATCH_UP: Duration = Duration.ofMinutes(10)
         private const val WAIT_WORLD = "wait-world:"
@@ -86,7 +95,12 @@ class ScheduleService(
                 if (warningAt.isAfter(from) && !warningAt.isAfter(now)) {
                     val claim = "warning:${occurrence.id}"
                     if (stateStore.claim(claim, warningAt)) {
-                        warningSink(occurrence.arenaId, (warningSeconds + 59) / 60)
+                        // A delayed tick may leave only seconds before a Blitz start. Keep the old
+                        // minute callback for consumers that do not opt into precise in-game text.
+                        val left = Duration.between(now, occurrence.instant)
+                        val seconds = left.seconds.toInt() + if (left.nano == 0) 0 else 1
+                        if (exactWarningSink != null) exactWarningSink.invoke(occurrence.arenaId, seconds)
+                        else warningSink(occurrence.arenaId, (warningSeconds + 59) / 60)
                         if (!stateStore.commit(claim)) {
                             logger("KOTH warning claim '$claim' was delivered but could not be marked committed")
                         }

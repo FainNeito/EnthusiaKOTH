@@ -22,6 +22,8 @@ America/New_York; 05:00, 13:00, 21:00; normal-from 2026-12-13T13:00; blitz-from 
 
 ## Changing locations during a series
 
+The in-game pre-start warning uses the remaining whole seconds (rounded up), including after a late tick. A ten-second lead no longer reads as one minute. Discord retains its separate configured minute warnings.
+
 Each entry in schedule.blitz.arenas points to its own arena ID and capture center, possibly in another loaded and reachable world. Different IDs in this roster must resolve to different world / block locations. The first venue shifts by date and slot, then each round advances through the ordered list. Shorter lists cycle; one ID deliberately remains fixed. Use at least as many unique venues as rounds if no repeats are wanted. The existing next-round chat message includes the upcoming world and block coordinates alongside its name and countdown. No teleport is performed. Check access, travel time during breaks, protection, and the measured build footprint separately.
 
 ## Handoff and rollback

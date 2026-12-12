@@ -401,11 +401,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         arenas = { arenas() },
         stateStore = operationalState,
         clock = clock,
-        warningSink = { arenaId, minutes ->
+        exactWarningSink = { arenaId, seconds ->
             val warning = langService.arenaMsg(
                 "koth.warning_starts_in",
                 "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
-                "when" to ScheduleService.startsIn(minutes),
+                "when" to ScheduleService.startsInSeconds(seconds),
             )
             Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(warning) }
             // Like the start and winner announcements, the warning also shows in the console log.

@@ -146,6 +146,17 @@ class BlitzPioneerLedgerTest {
         assertNull(restart().title)
     }
 
+    @Test fun changedCaptureFloorCannotCombineRankedRoundsIntoOneTitle() {
+        arm()
+        fun withFloor(rows: List<String>) = base.copy(arenas = base.arenas + ("koth2" to
+            base.arenas.getValue("koth2").copy(center = PositionConfig(.5, 80.0, .5), captureFootprint = rows)))
+        val cross = withFloor(listOf(".#.", "###", ".#."))
+        val solid = withFloor(listOf("###", "###", "###"))
+        assertNull(play(1, 0, cross)); assertNull(play(2, 0, cross))
+        assertNull(play(3, 0, solid)); assertNull(play(4, 0, cross))
+        assertNull(restart().title)
+    }
+
     @Test fun noPracticeNoForgedIdNoUnprotectedOrUncommittedStart() {
         val e = event(1)
         fun checkNo(candidate: KothEvent = e, cfg: EnthusiaKothConfig = base, claim: ScheduleClaimStatus? = ScheduleClaimStatus.COMMITTED) =

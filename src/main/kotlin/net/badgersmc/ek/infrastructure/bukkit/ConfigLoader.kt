@@ -97,12 +97,18 @@ class ConfigLoader(private val plugin: JavaPlugin) {
                 return@mapNotNull null
             }
             val movingHalf = if (arenaConfig.family.equals("moving", true)) arenaConfig.movingSquareSize / 2.0 else arenaConfig.radius
+            val footprint = arenaConfig.fixedFootprint()
+            if (arenaConfig.captureFootprint != null && footprint == null) {
+                plugin.logger.warning("EnthusiaKOTH: invalid or non-static capture-footprint for arena '$id'; skipping arena")
+                return@mapNotNull null
+            }
             val captureZone = CaptureZone(
                 id = id,
                 worldName = arenaConfig.world,
                 corner1 = Location(world, arenaConfig.center.x - movingHalf, arenaConfig.center.y - arenaConfig.radius, arenaConfig.center.z - movingHalf),
                 corner2 = Location(world, arenaConfig.center.x + movingHalf, arenaConfig.center.y + arenaConfig.radius, arenaConfig.center.z + movingHalf),
                 radius = arenaConfig.radius,
+                footprint = footprint,
                 shape = CaptureShape.parse(arenaConfig.captureShape) ?: run {
                     plugin.logger.warning("EnthusiaKOTH: invalid capture-shape '${arenaConfig.captureShape}' for arena '$id'; using square")
                     CaptureShape.SQUARE
@@ -244,6 +250,7 @@ internal object ArenaConfigLoader {
                 contestWhenMultipleCappers = boolean(arena, "contest-when-multiple-cappers", true),
                 alliesHelp = boolean(arena, "allies-help", false),
                 captureShape = string(arena, "capture-shape", "square").trim().lowercase(),
+                captureFootprint = if (arena.contains("capture-footprint")) arena.getList("capture-footprint").orEmpty() else null,
                 flaresMustBePlacedOnCap = boolean(arena, "flares-must-be-placed-on-cap", true),
                 schedule = strings(arena, "schedule"),
                 rewards = strings(arena, "rewards"),

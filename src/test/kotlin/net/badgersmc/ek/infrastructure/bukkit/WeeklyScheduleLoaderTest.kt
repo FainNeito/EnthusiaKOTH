@@ -39,6 +39,17 @@ class WeeklyScheduleLoaderTest {
         assertFalse(schedule.permits("secret", "MOVING"))
         assertFalse(schedule.permits("moving", "capture"))
     }
+    @Test fun configuredFloorMustFitBeforeItCanOwnAWeeklySlot() {
+        val cfg = profile().apply {
+            set("arenas.fast.center.x", .5)
+            set("arenas.fast.center.z", .5)
+            set("arenas.fast.capture-footprint", listOf(".#.", "###", ".#."))
+        }
+        assertNotNull(ScheduleConfigLoader.load(cfg,eastern).weekly)
+        cfg.set("arenas.fast.capture-footprint", "not a list")
+        assertThrows(IllegalArgumentException::class.java) { ScheduleConfigLoader.load(cfg,eastern) }
+    }
+
     @Test fun duplicatePhysicalDestinationIsNotAnAlternateVenue() {
         val cfg = profile().apply {
             set("schedule.blitz.arenas",listOf("plain","fast"))
