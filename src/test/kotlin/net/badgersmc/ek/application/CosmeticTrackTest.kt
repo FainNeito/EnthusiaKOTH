@@ -19,7 +19,9 @@ class CosmeticTrackTest {
     }
 
     @Test fun messagesAreSeparateChoicesNotAdditionalClaims() {
-        assertTrue(CosmeticTrack.describes("koth_contender")!!.effects.contains("Standard Breaker"))
+        val contender = requireNotNull(CosmeticTrack.describes("koth_contender"))
+        assertEquals("Ember Sigil + Emberwake", contender.effects)
+        assertEquals("Kill message: Standard Breaker", contender.extra)
         assertEquals("Kill message: Beneath the Ice",CosmeticTrack.describes("koth_veteran")!!.extra)
         assertEquals(3,CosmeticTrack.bundles.size)
         assertNull(CosmeticTrack.describes("koth_sovereign_crown"))
