@@ -27,6 +27,7 @@ data class EnthusiaKothConfig(
     val captureNotificationRegions: List<String> = listOf("spawn", "warzone", "market"),
     val captureSounds: CaptureSoundsConfig = CaptureSoundsConfig(),
     val arenaBuild: ArenaBuildConfig = ArenaBuildConfig(),
+    val serverFirstsEnabled: Boolean = false,
     val conquestOvertime: Boolean = false,
 )
 

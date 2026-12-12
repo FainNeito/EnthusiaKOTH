@@ -3,6 +3,9 @@ package net.badgersmc.ek.application
 import net.badgersmc.ek.infrastructure.i18n.OvertimeMessages
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
+import net.badgersmc.ek.infrastructure.i18n.serverFirstAnnouncement
+import net.badgersmc.ek.infrastructure.lumaguilds.winnerName
+import net.badgersmc.ek.domain.ServerFirst
 import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.config.ProgressBarConfig
 import net.badgersmc.ek.domain.CaptureLeaveBehavior
@@ -137,7 +140,7 @@ class KothService(
         event.overtimeEnabled = cfg.conquestOvertime && BlitzRound.parse(event.occurrenceId) == null
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
         progressionMatches.putIfAbsent(event.id, progressionPolicy()
-            .let { if (cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
+            .let { if (it.cosmeticTrack || cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
             .also { it.validate() })
         if (!event.isPrivateTest && progressionMatches[event.id]?.enabled == true)
             matchArenaIdentities.putIfAbsent(event.id, arenaIdentity(event.arena))
@@ -712,7 +715,8 @@ class KothService(
         if (candidate != null && !enoughSides) withheldReasons[event.id] = "INSUFFICIENT_SIDES"
         val frozenProgression = progressionMatches[event.id]
         // Precede protection's irreversible winner reservation with a durable reconciliation handle.
-        val legacyCandidate = candidate?.takeIf { enoughSides && !event.isPrivateTest && frozenProgression?.enabled != true }
+        val keepLegacy = frozenProgression?.enabled != true || frozenProgression.cosmeticTrack
+        val legacyCandidate = candidate?.takeIf { enoughSides && !event.isPrivateTest && keepLegacy }
         val ownsLegacyPayout = legacyCandidate != null && try {
             checkNotNull(legacyRewards) { "Legacy reward journal not installed" }
                 .begin(event.id, event.arena.id, legacyCandidate.storageKey(), clock.instant())
@@ -773,7 +777,17 @@ class KothService(
                 runCompletionStep(event, "capture victory sound") { playCaptureSound(event, CaptureCue.WIN) }
                 if (!event.isPrivateTest) {
                     runCompletionStep(event, "statistics update") {
-                        stats.recordWin(event.id, winner.storageKey(), event.arena.id, clock.instant())
+                        val wonAt = clock.instant()
+                        // Use the final, accepted winner (including overtime), not regulation scores or challenge eligibility.
+                        val first = if (cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null)
+                            ServerFirst.candidate(event, winner, wonAt) { guilds.winnerName(winner) }
+                        else null
+                        if (first == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
+                        else if (stats.recordCandidate(first)) {
+                            runCompletionStep(event, "server-first announcement") {
+                                sendEventMessage(event, first.serverFirstAnnouncement(event.arena.name))
+                            }
+                        }
                     }
                     runCompletionStep(event, "reward execution") {
                         if (prepared != null) dispatchPlannedLegacyRewards(event.id,checkNotNull(legacyRewards),prepared,logger)

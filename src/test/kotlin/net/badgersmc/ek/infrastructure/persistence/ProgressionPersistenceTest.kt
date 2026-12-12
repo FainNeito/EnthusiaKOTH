@@ -15,6 +15,84 @@ class ProgressionPersistenceTest {
     private fun source()=SQLiteDataSource().apply { url="jdbc:sqlite:${File(directory,"progress.db")}" }
     private fun rule()=ChallengeRule("blade",1,1,1,1,120,"conqueror","signed_blade",true)
     private fun policy()=ProgressionPolicy(enabled=true,poolCents=101,challenges=listOf(rule()))
+
+    private fun cosmeticMatch(player: UUID, index: Int): VerifiedMatch {
+        val arena = "summit" + index % 3
+        return match(player).copy(winner="guild:win", winnerSide=setOf("guild:win"),
+            arena=arena, arenaIdentity=arena, opponents=setOf("guild:other" + index % 10),
+            at=at.plusSeconds(86400L * index), contributions=listOf(MatchContribution(player,"guild:win",432,true)))
+    }
+
+    @Test fun cosmeticTrackAwardsOnlyThreeOneTimeTagsAndSurvivesReplayAndRestart() {
+        val ds = source()
+        val cfg = CosmeticTrack.optIn(ProgressionPolicy(challenges = listOf(rule().copy(id="sovereign_crown"))))
+        val store = SqlProgressionStore(ds) { cfg }; store.init()
+        val p = UUID.randomUUID()
+        repeat(25) { index ->
+            val m = cosmeticMatch(p,index)
+            accept(ds,m); store.complete(m); store.complete(m)
+            val expected = when {
+                index < 4 -> setOf("koth_first_ascent")
+                index < 24 -> setOf("koth_first_ascent","koth_contender")
+                else -> setOf("koth_first_ascent","koth_contender","koth_veteran")
+            }
+            assertEquals(expected,store.playerClaims(p).map { it.value }.toSet())
+        }
+        val restarted=SqlProgressionStore(ds) { cfg }; restarted.init()
+        assertEquals(3,restarted.playerClaims(p).size)
+        val claimed = restarted.playerClaims(p).first()
+        assertTrue(restarted.transition(claimed.id,p,"PENDING","SENDING"))
+        val paused = SqlProgressionStore(ds) { ProgressionPolicy() }; paused.init()
+        paused.recoverIdempotentClaims()
+        assertEquals("PENDING", paused.playerClaims(p).single { it.id == claimed.id }.status)
+        assertNotNull(CosmeticTrack.describes(paused.playerClaims(p).single { it.id == claimed.id }))
+        assertTrue(restarted.claims(p).all { it.kind==CosmeticTrack.CLAIM_KIND && it.player==p && it.amount==1L })
+        assertEquals(setOf("first_ascent","contender","veteran"),restarted.progress(p)!!.keys)
+        assertNull(restarted.exclusiveOwner("sovereign_crown"))
+    }
+
+    @Test fun cosmeticTrackRejectsMissingOppositionAdminAndNonWinningOrUnderThresholdContributors() {
+        val ds=source(); val cfg=CosmeticTrack.optIn(ProgressionPolicy())
+        val store=SqlProgressionStore(ds) { cfg }; store.init()
+        val p=UUID.randomUUID(); val base=cosmeticMatch(p,0)
+        listOf(base.copy(source="ADMIN"),base.copy(source="PRIVATE_TEST"),base.copy(opponents=emptySet()),
+            base.copy(opponents=setOf("guild:win")),base.copy(oppositionSeconds=119),base.copy(relationChanged=true),
+            base.copy(contributions=listOf(MatchContribution(p,"guild:win",119,true))),
+            base.copy(contributions=listOf(MatchContribution(p,"guild:enemy",250,true))),
+            base.copy(contributions=listOf(MatchContribution(p,"guild:win",250,false)))).forEach {
+            val m=it.copy(eventId=UUID.randomUUID())
+            // The legacy profile may explicitly allow unopposed prizes; the cosmetic path never does.
+            val legacy = SqlRewardProtectionStore(ds).also { it.init() }
+            assertTrue(legacy.reserve(m.eventId,m.arena,setOf(m.winner!!),m.opponents,m.at,
+                RewardProtectionConfig(requireOpposition=false,maximumRepeatedWins=0),"verified"))
+            store.complete(m)
+        }
+        assertTrue(store.playerClaims(p).isEmpty())
+        assertEquals(0,store.progress(p)!!["first_ascent"])
+        val edge=base.copy(contributions=listOf(MatchContribution(p,"guild:win",120,true)))
+        accept(ds,edge); store.complete(edge)
+        assertEquals("koth_first_ascent",store.playerClaims(p).single().value)
+    }
+
+    @Test fun oneArenaCannotFinishEitherMultiArenaBundle() {
+        val ds=source(); val cfg=CosmeticTrack.optIn(ProgressionPolicy())
+        val store=SqlProgressionStore(ds) { cfg }; store.init()
+        val player=UUID.randomUUID()
+        repeat(25) { i ->
+            val m=cosmeticMatch(player,i).copy(arena="same_hill",arenaIdentity="same_hill")
+            accept(ds,m); store.complete(m)
+        }
+        assertEquals("koth_first_ascent",store.playerClaims(player).single().value)
+        assertEquals(50,store.progress(player)!!["contender"])
+        assertEquals(33,store.progress(player)!!["veteran"])
+    }
+
+    @Test fun cosmeticPolicyFreezesWithoutChangingOrdinarySnapshots() {
+        val m=cosmeticMatch(UUID.randomUUID(),0)
+        listOf(policy(), CosmeticTrack.optIn(ProgressionPolicy())).forEach { p ->
+            assertEquals(m to p,MatchSnapshotCodec.decode(MatchSnapshotCodec.encode(m,p)))
+        }
+    }
     private fun match(player:UUID,others:List<MatchContribution> = emptyList())=VerifiedMatch(UUID.randomUUID(),"hill","capture","SCHEDULED",at,
         "guild:${UUID.randomUUID()}",setOf("guild:enemy"),listOf(MatchContribution(player,"guild:win",180,true))+others,120,false,"activity proof")
     private fun accept(ds:SQLiteDataSource,m:VerifiedMatch) { SqlRewardProtectionStore(ds).also { it.init() }.reserve(m.eventId,m.arena,

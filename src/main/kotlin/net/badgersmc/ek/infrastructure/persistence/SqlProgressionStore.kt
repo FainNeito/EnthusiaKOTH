@@ -52,10 +52,14 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
                 s.setString(1, match.eventId.toString()); s.setString(2, match.arena)
                 s.executeQuery().use { it.next() && it.getInt(1) == 1 }
             }
-            val valid = (!cfg.integrity.requireContest || cfg.integrity.contested(match.evidence)) && accepted && match.winner != null && match.source in setOf("SCHEDULED", "PLAYER_COMMAND", "GUI", "FLARE") &&
+            val independent = !cfg.cosmeticTrack || (match.opponents.isNotEmpty() && match.opponents.all { side ->
+                side.split(',').all { it.isNotBlank() && it != match.winner && it !in match.winnerSide }
+            })
+            val valid = independent && (!cfg.integrity.requireContest || cfg.integrity.contested(match.evidence)) && accepted && match.winner != null && match.source in setOf("SCHEDULED", "PLAYER_COMMAND", "GUI", "FLARE") &&
                 !match.relationChanged && match.oppositionSeconds >= cfg.minimumOppositionSeconds
             val note = if (valid) "VERIFIED; ${match.detail}" else "NO_CHALLENGE_CREDIT; ${match.detail}"
             val recipients = match.contributions.filter { it.eligible && it.seconds >= cfg.minimumScoringSeconds &&
+                (!cfg.cosmeticTrack || it.guild == match.winner) &&
                 (cfg.minimumRosterAgeSeconds == 0L || rosterAge(c, it.player, match.at)?.let { age -> age >= cfg.minimumRosterAgeSeconds } == true)
             }.distinctBy { it.player }
             val frozen = match.copy(detail=match.detail.take(16000),contributions=match.contributions.distinctBy { it.player }.map { entry -> entry.copy(eligible=valid && recipients.any { it.player==entry.player }) })
@@ -118,7 +122,8 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
                             s.setLong(4,match.at.toEpochMilli()); s.executeUpdate() == 1
                         }
                         // A title is earned individually; the physical relic has one lifetime owner.
-                        if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,"TAG",rule.tag,1)
+                        if (rule.tag.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:tag",p.player,
+                            if (cfg.cosmeticTrack) CosmeticTrack.CLAIM_KIND else "TAG",rule.tag,1)
                         if (owns && rule.loreDefinition.isNotBlank()) claim(c,"challenge:${rule.id}:${p.player}:relic",p.player,"LORE",rule.loreDefinition,1)
                     }
                 }
@@ -177,7 +182,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         }
     }
     fun recoverIdempotentClaims() = source.connection.use { c ->
-        c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG') AND $notDeferredCrownClaim").use {
+        c.prepareStatement("UPDATE koth_claims SET status='PENDING',detail='Retry using original operation id' WHERE status='SENDING' AND kind IN ('LORE','TAG','${CosmeticTrack.CLAIM_KIND}') AND $notDeferredCrownClaim").use {
             it.bindDeferredCrownPrefix(1)
             it.executeUpdate()
         }

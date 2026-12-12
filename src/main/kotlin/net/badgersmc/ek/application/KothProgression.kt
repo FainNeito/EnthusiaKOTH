@@ -20,6 +20,7 @@ data class ProgressionPolicy(
     val guildXpCommand: String = "",
     val minimumRosterAgeSeconds: Long = 0,
     val integrity: IntegrityPolicy = IntegrityPolicy(),
+    val cosmeticTrack: Boolean = false,
 ) {
     // Saved and frozen policies retain their original challenge IDs. The first release
     // neither presents nor grants the legacy Crown quest, even if a saved row is configured.
@@ -28,6 +29,7 @@ data class ProgressionPolicy(
 
     fun validate() {
         integrity.validate()
+        if (cosmeticTrack) CosmeticTrack.validate(this)
         require(poolCents in 0..100_000_000 && packageUnits in 0..100)
         require(contributionPercent.isFinite() && contributionPercent in 10.0..100.0)
         require(minimumScoringSeconds >= 1 && minimumOppositionSeconds >= 0)
