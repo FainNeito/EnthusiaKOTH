@@ -3,6 +3,7 @@ package net.badgersmc.ek.infrastructure.papi
 import me.clip.placeholderapi.expansion.PlaceholderExpansion
 import net.badgersmc.ek.application.KothService
 import net.badgersmc.ek.application.ScheduleService
+import net.badgersmc.ek.domain.ConquestOvertime
 import net.badgersmc.ek.domain.KothArena
 import net.badgersmc.ek.domain.KothEvent
 import net.badgersmc.ek.infrastructure.i18n.arenaLegacyText
@@ -49,10 +50,10 @@ class KothPlaceholderExpansion(
         return ActivePlaceholderState(
             arenaId = event.arena.id,
             capper = kothService.capperName(event),
-            endsAt = event.endsAt,
+            endsAt = event.effectiveEndsAt,
             formattedName = event.arena.name.arenaLegacyText() + "§r",
-            captureTargetSeconds = if (timedScore) null else event.arena.captureSeconds,
-            capturedSeconds = controller?.let { event.scores[it] } ?: 0.0,
+            captureTargetSeconds = if (event.overtime != null) ConquestOvertime.HOLD_SECONDS else if (timedScore) null else event.arena.captureSeconds,
+            capturedSeconds = event.overtime?.heldSeconds?.toDouble() ?: controller?.let { event.scores[it] } ?: 0.0,
         )
     }
 

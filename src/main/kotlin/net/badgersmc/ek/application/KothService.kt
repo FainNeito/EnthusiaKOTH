@@ -1,14 +1,19 @@
 package net.badgersmc.ek.application
 
+import net.badgersmc.ek.infrastructure.i18n.OvertimeMessages
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.serverFirstAnnouncement
+import net.badgersmc.ek.infrastructure.i18n.pioneerAnnouncement
 import net.badgersmc.ek.infrastructure.lumaguilds.winnerName
 import net.badgersmc.ek.domain.ServerFirst
 import net.badgersmc.ek.config.EnthusiaKothConfig
 import net.badgersmc.ek.config.ProgressBarConfig
 import net.badgersmc.ek.domain.CaptureLeaveBehavior
 import net.badgersmc.ek.domain.CaptureZone
+import net.badgersmc.ek.domain.ConquestOvertime
+import net.badgersmc.ek.domain.FinishReason
+import net.badgersmc.ek.domain.MatchResolution
 import net.badgersmc.ek.domain.EventKind
 import net.badgersmc.ek.domain.EventState
 import net.badgersmc.ek.domain.KothArena
@@ -99,11 +104,13 @@ class KothService(
     private val liveEffects: (KothEvent, List<Player>) -> Unit = { _, _ -> },
     val legacyRewards: LegacyRewardJournal? = null,
 ) {
+    private val overtimeMessages = OvertimeMessages(lang)
     private val captureSoundLimiter = CaptureSoundLimiter()
     /** The lost note's own cooldown, so a point flipping between teams every second doesn't play it every second. */
     private val lostSoundLimiter = CaptureSoundLimiter()
     private val captureSoundGeneration = mutableMapOf<UUID, Long>()
     private val protectedMatches = mutableMapOf<UUID, ProtectedMatch>()
+    private val pioneerRounds = mutableMapOf<UUID, OfficialBlitzRound>()
     /** Why reward protection turned a completed capture into no winner, so players are told instead of guessing. */
     private val withheldReasons = mutableMapOf<UUID, String>()
     private val recipientBudgets = mutableMapOf<UUID, Int>()
@@ -116,6 +123,24 @@ class KothService(
         val issues = runCatching { rewardedStartIssues(arena) }.getOrElse { logger("KOTH readiness unavailable", it); return false }
         if (issues.isNotEmpty()) logger("KOTH '${arena.id}' start blocked: ${issues.joinToString("; ")}", null)
         return issues.isEmpty()
+    }
+
+    /** Monitor only; no guild/provider lookup on movement. The normal scoring pass validates each crossing. */
+    internal fun objectiveCrossing(player: UUID, from: org.bukkit.Location, to: org.bukkit.Location) {
+        if (events.isEmpty()) return
+        val now = clock.instant()
+        for (event in events.values) {
+            val resolution = event.resolution ?: continue
+            if (event.state != EventState.ACTIVE || now < event.liveAt || now > event.effectiveEndsAt) continue
+            val zone = event.arena.zone
+            val moving = event.arena.family.equals("moving", true)
+            val point = event.movingPoint
+            if (moving && point == null) continue
+            fun contains(loc: org.bukkit.Location): Boolean = if (!moving) zone.contains(loc) else
+                loc.world?.name == zone.worldName && isMovingCaptureEligible(zone, loc.x, loc.y, loc.z, point!!.first, point.third)
+            val entered = contains(to)
+            if (entered != contains(from)) resolution.crossing(player, entered)
+        }
     }
 
     /** Monitor-only evidence; combat rules continue to come from MaceGuard's current rotation. */
@@ -134,7 +159,13 @@ class KothService(
     fun membershipChanged(player: UUID) { protectedMatches.values.forEach { it.invalidPlayers.add(player) } }
     fun relationChanged() { protectedMatches.values.forEach { it.relationChanged() } }
 
-    private fun initializeProtection(event: KothEvent) {
+    private fun initializeMatch(event: KothEvent, cfg: EnthusiaKothConfig) {
+        // Blitz has fixed-length slots; a tiebreak must never push out the next round.
+        if (cfg.matchResolution && !event.isPrivateTest && event.source != EventKind.PRIVATE_TEST &&
+            event.arena.family.lowercase() in setOf("capture", "conquest", "score", "moving")) {
+            event.resolution = MatchResolution()
+        }
+        event.overtimeEnabled = (event.resolution != null || cfg.conquestOvertime) && BlitzRound.parse(event.occurrenceId) == null
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
         progressionMatches.putIfAbsent(event.id, progressionPolicy()
             .let { if (it.cosmeticTrack || cfgLoader().rewardProtection.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
@@ -165,7 +196,7 @@ class KothService(
         val opponents = candidate?.let(match::qualifyingOpponents).orEmpty()
         val reason = when {
             !match.available -> "ALLIANCE_DATA_UNAVAILABLE"
-            candidate == null -> "NO_WINNER"
+            candidate == null -> withheldReasons[event.id] ?: "NO_WINNER"
             opponents.isEmpty() && match.config.requireOpposition -> "INSUFFICIENT_OPPOSITION"
             match.qualifyingSideCount(candidate) < cfgLoader().fairness.minimumParticipatingTeams -> "INSUFFICIENT_SIDES"
             else -> null
@@ -176,13 +207,23 @@ class KothService(
                 logger("KOTH ${event.id} reward withheld: $reason", null)
                 if (candidate != null) withheldReasons[event.id] = reason
                 null
-            } else if (protectionStore?.reserve(event.id, event.arena.id, match.side(candidate!!), opponents,
-                clock.instant(), match.config, "recipientCommandBudget=${match.config.maximumRecipientCommands}; ${match.audit()}") == true) candidate
-            else {
-                logger("KOTH ${event.id} reward withheld: repeated opponent, duplicate or unavailable audit store", null)
-                withheldReasons[event.id] = "UNVERIFIED"; null
+            } else {
+                val side = match.side(checkNotNull(candidate))
+                val detail = "recipientCommandBudget=${match.config.maximumRecipientCommands}; ${match.audit()}"
+                val outcome = if (event.resolution != null && protectionStore is DetailedRewardProtectionStore)
+                    protectionStore.reserveOutcome(event.id, event.arena.id, side, opponents, clock.instant(), match.config, detail)
+                else if (protectionStore?.reserve(event.id, event.arena.id, side, opponents, clock.instant(), match.config, detail) == true)
+                    ReservationOutcome.ACCEPTED
+                else null
+                if (outcome == ReservationOutcome.ACCEPTED) candidate else {
+                    val rejection = if (outcome == ReservationOutcome.REPEATED_OPPONENT) "REPEATED_OPPONENT" else "UNVERIFIED"
+                    logger("KOTH ${event.id} reward withheld: $rejection; no credit issued", null)
+                    withheldReasons[event.id] = rejection
+                    null
+                }
             }
         } catch (error: Exception) {
+            withheldReasons[event.id] = "UNVERIFIED"
             logger("KOTH ${event.id} reward history failed; no rewards or win credit issued", error); null
         }
     }
@@ -214,6 +255,7 @@ class KothService(
         }
 
         internal fun displayProgress(event: KothEvent, now: Instant): Float {
+            event.overtime?.let { return (it.remaining(now).toFloat() / ConquestOvertime.WINDOW_SECONDS).coerceIn(0f, 1f) }
             if (event.arena.family.equals("conquest", ignoreCase = true) ||
                 event.arena.family.equals("moving", ignoreCase = true) || event.arena.family.equals("score", true)
             ) {
@@ -319,7 +361,7 @@ class KothService(
     private fun lifecycle(event: KothEvent, kind: net.badgersmc.ek.api.KothLifecycle, winner: TeamId? = null, reason: String? = null) {
         fun snapshot(team: TeamId?) = team?.let { net.badgersmc.ek.api.KothTeamSnapshot(it.mode.name, it.id) }
         runCatching { lifecycleSink(net.badgersmc.ek.api.KothLifecycleEvent(kind, net.badgersmc.ek.api.KothLifecycleSnapshot(
-            event.id, event.arena.id, event.arena.family, event.isPrivateTest, event.startsAt, event.endsAt,
+            event.id, event.arena.id, event.arena.family, event.isPrivateTest, event.startsAt, event.effectiveEndsAt,
             snapshot(event.currentController), snapshot(winner), java.util.Collections.unmodifiableMap(event.scores.mapKeys { snapshot(it.key)!! }), reason,
         ))) }.onFailure { logger("KOTH lifecycle observer failed for " + event.id, it) }
     }
@@ -353,7 +395,7 @@ class KothService(
     private fun activateEvent(event: KothEvent, cfg: EnthusiaKothConfig) {
         check(event.isPrivateTest || checkRewardedStart(event.arena, event.source)) { "Rewarded start readiness changed" }
         event.state = EventState.ACTIVE
-        initializeProtection(event)
+        initializeMatch(event, cfg)
         lifecycle(event, net.badgersmc.ek.api.KothLifecycle.STARTED)
         if (events[event.id] !== event || event.state != EventState.ACTIVE) return
         discordLastUpdates.remove(event.id)
@@ -402,7 +444,21 @@ class KothService(
     private fun activateQueuedEvent(event: KothEvent, cfg: EnthusiaKothConfig, recovered: Boolean) {
         check(checkRewardedStart(event.arena, event.source)) { "Rewarded queued start readiness changed" }
         event.state = EventState.ACTIVE
-        initializeProtection(event)
+        initializeMatch(event, cfg)
+        if (!recovered && cfg.schedule.weekly?.pioneerMode != null && event.occurrenceId?.startsWith("weekly:blitz:") == true) {
+            runActivationStep(event, "Blitz Pioneer registration") {
+                if (stats.blitzPioneer.title == null) {
+                    val state = queueStore as? ScheduleStateStore
+                    val claim = state?.claimStatus("start:${event.occurrenceId}")
+                    val round = OfficialBlitzRound.from(cfg, event, claim)
+                    if (round != null && state?.officialStart(round.slot) == true &&
+                        event.resolution != null && protectedMatches[event.id] != null &&
+                        stats.blitzPioneer.open(round)) {
+                        pioneerRounds[event.id] = round
+                    } else logger("Blitz Pioneer not registered for ${event.id}; check calendar, claim and unfinished rounds", null)
+                }
+            }
+        }
         lifecycle(event, net.badgersmc.ek.api.KothLifecycle.STARTED)
         if (events[event.id] !== event || event.state != EventState.ACTIVE) return
         discordLastUpdates.remove(event.id)
@@ -442,14 +498,32 @@ class KothService(
             return
         }
         if (!event.liveAnnounced) goLive(event)
-        if (!now.isBefore(event.endsAt)) {
-            finishEvent(event, resolveWinner(event))
+        if (event.overtime == null && now >= event.endsAt) {
+            val winner = resolveWinner(event)
+            val extra = if (winner == null) ConquestOvertime.open(event, now) else null
+            if (extra == null) {
+                if (winner == null && event.overtimeEnabled && event.resolution != null) {
+                    // Stalled past the usable tiebreak window: do not invent a result from a missing phase.
+                    closeUnplayed(event, FinishReason.INVALID_EVIDENCE)
+                } else finishEvent(event, winner)
+                return
+            }
+            event.overtime = extra
+            captureSoundGeneration.remove(event.id) // cancel the tail of any regulation chime
+            announceOvertime(event, extra, cfg, now)
+            if (events[event.id] !== event || event.state != EventState.ACTIVE) return
+        }
+        val overtime = event.overtime
+        if (overtime != null && (now > overtime.deadline || now < event.endsAt)) {
+            if (event.resolution != null && (now < event.endsAt || now > overtime.deadline.plusMillis(1500)))
+                closeUnplayed(event, FinishReason.INVALID_EVIDENCE)
+            else finishEvent(event, null)
             return
         }
         val playersInZone = if (arena.family.equals("moving", true)) playersNearMovingPoint(event) else playersInStaticCaptureZone(event)
 
         val reminder = cfg.reminders
-        if (reminder.enabled) {
+        if (reminder.enabled && overtime == null) {
             val counter = reminderCounters.getOrPut(event.arena.id) { reminder.intervalSeconds }
             if (counter <= 0) {
                 reminderCounters[event.arena.id] = reminder.intervalSeconds
@@ -471,13 +545,19 @@ class KothService(
             val participants=matchParticipants.getOrPut(event.id) { mutableMapOf() }
             playersInZone.forEach { player -> participants.putIfAbsent(player.uniqueId,teamFor(player,event)?.storageKey() ?: "unknown") }
         }
-        val sides = alliedSides(event, resolveTeams(playersInZone, event))
-        val sideOf = { player: Player -> teamFor(player, event)?.let { sides[it] ?: it } }
+        val observed = playersInZone.associateWith { teamFor(it, event) }
+        val sides = alliedSides(event, observed.values.filterNotNull().distinct())
+        val sideOf = { player: Player -> observed[player]?.let { sides[it] ?: it } }
         val teamsInZone = sides.values.distinct()
         event.scoringParticipation.observe(teamsInZone)
         val previousScores = event.scores.toMap()
         val previousController = event.currentController
+        var heldSecond = false
         when {
+            overtime != null -> {
+                heldSecond = overtime.sample(now, teamsInZone)
+                event.currentController = overtime.holder
+            }
             arena.family.equals("score", true) -> applyMovingScore(event, teamsInZone)
             arena.family.equals("moving", true) -> applyMovingScore(event, teamsInZone)
             arena.family.equals("conquest", true) -> tickConquest(event, arena, teamsInZone, playersInZone, sideOf)
@@ -485,21 +565,40 @@ class KothService(
         }
         if (previousController != event.currentController) lifecycle(event, net.badgersmc.ek.api.KothLifecycle.CONTROL_CHANGED)
         if (events[event.id] !== event || event.state != EventState.ACTIVE) return
-        // In every arena type, whoever held the point and no longer does hears the lost note, along with team members
-        // nearby. That includes a holder pushed straight off by another team, who also hears the new holder's chime.
-        CaptureSoundPolicy.lostBy(previousController, event.currentController)?.let { team ->
-            runCatching { playCaptureSound(event, CaptureCue.LOST, nearbyTeamMembers(event, team)) }.onFailure { logger("KOTH capture sound failed", it) }
-        }
-        CaptureSoundPolicy.capturedBy(previousController, event.currentController)?.let {
-            runCatching { playCaptureSound(event, CaptureCue.CAPTURE) }.onFailure { logger("KOTH capture sound failed", it) }
+        // Leave the horn and bells clear of control chimes during the tiebreak.
+        if (overtime == null) {
+            // Whoever held the point and no longer does hears the lost note, along with team members
+            // nearby. That includes a holder pushed straight off by another team, who also hears the new holder's chime.
+            CaptureSoundPolicy.lostBy(previousController, event.currentController)?.let { team ->
+                runCatching { playCaptureSound(event, CaptureCue.LOST, nearbyTeamMembers(event, team)) }.onFailure { logger("KOTH capture sound failed", it) }
+            }
+            CaptureSoundPolicy.capturedBy(previousController, event.currentController)?.let {
+                runCatching { playCaptureSound(event, CaptureCue.CAPTURE) }.onFailure { logger("KOTH capture sound failed", it) }
+            }
         }
         val controller = event.currentController
-        protectedMatches[event.id]?.observe(teamsInZone, controller,
-            controller != null && (event.scores[controller] ?: 0.0) > (previousScores[controller] ?: 0.0))
-        if (controller != null && (event.scores[controller] ?: 0.0) > (previousScores[controller] ?: 0.0)) {
-            event.scoringParticipation.record(controller, playersInZone.filter { teamFor(it, event) == controller }.map { it.uniqueId }.toSet())
+        val earned = heldSecond || (controller != null && (event.scores[controller] ?: 0.0) > (previousScores[controller] ?: 0.0))
+        protectedMatches[event.id]?.observe(teamsInZone, controller, earned)
+        if (controller != null && earned) {
+            event.scoringParticipation.record(controller, playersInZone.filter { observed[it] == controller }.map { it.uniqueId }.toSet())
         }
-        if (!arena.family.equals("score", true) && !arena.family.equals("moving", true) && !arena.family.equals("conquest", true) &&
+        event.resolution?.let { ledger ->
+            val actors = teamsInZone.associateWith { mutableSetOf<UUID>() }
+            observed.forEach { (player, team) ->
+                if (team != null && sides[team] == team) {
+                    actors[team]?.add(player.uniqueId)
+                    if (team.mode == TeamMode.SOLO) ledger.rememberSolo(player.uniqueId, player.name)
+                }
+            }
+            ledger.observe(now, actors, controller?.takeIf { earned && teamsInZone.size == 1 })
+        }
+        // The final observed second may complete a hold exactly at the deadline, never after it.
+        if (overtime != null && (overtime.winner != null || now >= overtime.deadline)) {
+            finishEvent(event, overtime.winner)
+            return
+        }
+        overtime?.requestFinalRecheck(now)?.let { due -> recheckHold(event, overtime, due) }
+        if (overtime == null && !arena.family.equals("score", true) && !arena.family.equals("moving", true) && !arena.family.equals("conquest", true) &&
             controller != null && (event.scores[controller] ?: 0.0) >= arena.captureSeconds) {
             finishEvent(event, controller)
             return
@@ -507,8 +606,9 @@ class KothService(
 
         val contested = teamsInZone.size > 1
         if (cfg.display.actionbar) showCaptureStatus(event, playersInZone,
-            contested && (arena.family.lowercase() in setOf("score", "moving", "conquest") || arena.contestWhenMultipleCappers), cfg, sideOf)
-        val timeLeft = formatTime(event.endsAt.epochSecond - now.epochSecond)
+            contested && (overtime != null || arena.family.lowercase() in setOf("score", "moving", "conquest") || arena.contestWhenMultipleCappers), cfg, sideOf)
+        val timeLeft = if (overtime != null) "OVERTIME • " + formatTime(overtime.remaining(now))
+            else formatTime(event.endsAt.epochSecond - now.epochSecond)
         val recipients = eventRecipients(event)
         objectiveMarkerService.show(
             event,
@@ -534,6 +634,18 @@ class KothService(
             if (last == null || now.epochSecond - last >= cfg.discord.liveUpdateSeconds) {
                 discordLastUpdates[event.id] = now.epochSecond
                 discordWebhook.sendLiveUpdate(event.id, event.arena.name, event.currentController, contested, timeLeft)
+            }
+        }
+    }
+
+    /** Use the same server-thread scheduler as the delayed cues. Re-read players, not a cached winner.
+     * Two ticks suffice for ordinary jitter. If the clock stalls, the normal one-second loop takes over. */
+    private fun recheckHold(event: KothEvent, overtime: ConquestOvertime, due: Instant, retry: Boolean = true) {
+        scheduleSound(1L) {
+            if (events[event.id] === event && event.state == EventState.ACTIVE &&
+                event.overtime === overtime && overtime.awaitingRecheck(due)) {
+                if (clock.instant() >= due) tickActive(event, cfgLoader())
+                else if (retry) recheckHold(event, overtime, due, retry = false)
             }
         }
     }
@@ -665,8 +777,57 @@ class KothService(
         return winner
     }
 
-    private fun finishEvent(event: KothEvent, candidate: TeamId?) {
-        if (events[event.id] !== event) return
+    /** The slot was consumed; closing it as a no-contest must not refund a delivered paid start. */
+    private fun closeUnplayed(event: KothEvent, reason: FinishReason) {
+        if (events[event.id] !== event || event.state != EventState.ACTIVE) return
+        event.state = EventState.CANCELLED
+        val description = when (reason) {
+            FinishReason.NO_PLAY -> "No qualifying objective play"
+            FinishReason.INDISTINGUISHABLE -> "No supported distinction between finalists"
+            else -> "Objective verification interrupted"
+        }
+        lifecycle(event, net.badgersmc.ek.api.KothLifecycle.CANCELLED, reason = reason.name)
+        try {
+            settleConsumedStart(event)
+            runCompletionStep(event, "no-contest announcement") {
+                sendEventMessage(event, overtimeMessages.cancelled(event.arena.name, reason))
+            }
+            runCompletionStep(event, "Discord no-contest notification") {
+                discordWebhook.sendCancelled(event.id, event.arena.name, description)
+            }
+        } finally {
+            cleanupEvent(event)
+        }
+        processQueue()
+    }
+
+    private fun settleConsumedStart(event: KothEvent) {
+        event.paymentReceipt?.let { receipt ->
+            runCompletionStep(event, "payment settlement") {
+                if (!receipt.settle()) {
+                    logger("KOTH '${event.arena.id}' start could not be marked SETTLED; manual reconciliation required", null)
+                }
+            }
+        }
+    }
+
+    private fun finishEvent(event: KothEvent, direct: TeamId?) {
+        if (events[event.id] !== event || event.state != EventState.ACTIVE) return
+        val ledger = event.resolution
+        val decision = if (direct == null) ledger?.resolve(event.scores) else null
+        val candidate = direct ?: decision?.winner
+        if (ledger != null) {
+            val protection = protectedMatches[event.id]
+            if (protection != null) {
+                refreshProtection(protection)
+                Bukkit.getOnlinePlayers().forEach { teamFor(it, event) }
+            }
+            if (protection?.available == false) return closeUnplayed(event, FinishReason.INVALID_EVIDENCE)
+            if (candidate == null) return closeUnplayed(event, checkNotNull(decision).reason)
+            if (!ledger.hasEligibleActor(candidate) { id -> protection == null ||
+                    (id !in protection.invalidPlayers && id !in protection.ineligibleAccounts) })
+                return closeUnplayed(event, FinishReason.INVALID_EVIDENCE)
+        }
         val enoughSides = event.isPrivateTest || event.scoringParticipation.teamCount() >= cfgLoader().fairness.minimumParticipatingTeams
         if (candidate != null && !enoughSides) withheldReasons[event.id] = "INSUFFICIENT_SIDES"
         val frozenProgression = progressionMatches[event.id]
@@ -681,6 +842,9 @@ class KothService(
         }
         val winner = protectedWinner(event, candidate.takeIf { enoughSides })
         if (ownsLegacyPayout && winner == null) runCompletionStep(event, "legacy payout withheld") { legacyRewards!!.withhold(event.id) }
+        val unranked = ledger != null && winner == null && withheldReasons[event.id] in
+            setOf("INSUFFICIENT_SIDES", "INSUFFICIENT_OPPOSITION", "REPEATED_OPPONENT")
+        if (ledger != null && winner == null && !unranked) return closeUnplayed(event, FinishReason.INVALID_EVIDENCE)
         event.state = EventState.COMPLETED
         // Snapshot recipients/chance draws before notifying observers or announcing the win.
         val prepared = if (ownsLegacyPayout && winner != null) try {
@@ -689,8 +853,11 @@ class KothService(
         } catch (e: Exception) {
             logger("KOTH ${event.id} payout planning failed; no dispatch; check /ekoth payouts",e); null
         } else null
-        val wasContested = event.scores.size > 1
-        lifecycle(event, net.badgersmc.ek.api.KothLifecycle.COMPLETED, winner)
+        val wasContested = event.scores.size > 1 || ((event.overtime != null || ledger != null) && event.scoringParticipation.teamCount() > 1)
+        // Existing Guilds listeners grant XP on a non-null COMPLETED winner, regardless of reason.
+        // An unranked on-field result is presentation only; never leak it into a credit channel.
+        val resultReason = if (unranked) "UNRANKED:${withheldReasons[event.id]}" else decision?.reason?.name
+        lifecycle(event, net.badgersmc.ek.api.KothLifecycle.COMPLETED, winner, resultReason)
         try {
             frozenProgression?.takeIf { it.enabled }?.let { policy ->
                 runCompletionStep(event, "verified progression") {
@@ -706,41 +873,50 @@ class KothService(
                     progressionSink?.complete(VerifiedMatch(event.id, event.arena.id, event.arena.family, event.source.name,
                         clock.instant(), winner?.storageKey(), winner?.let { protection?.opponentGroups(it) }.orEmpty(),
                         contributions, winner?.let { protection?.oppositionSeconds(it) } ?: 0,
-                        protection?.allianceChanged ?: true, "protectionPolicy=${protection?.config}; ${protection?.audit() ?: "PROTECTION_REQUIRED"}",
+                        protection?.allianceChanged ?: true, (resultReason?.let { "result=$it; " } ?: "") +
+                            "protectionPolicy=${protection?.config}; ${protection?.audit() ?: "PROTECTION_REQUIRED"}",
                         winner?.let { protection?.evidence(it) } ?: ContestEvidence(),
                         winner?.let { protection?.side(it) }.orEmpty(), matchArenaIdentities[event.id] ?: event.arena.id), policy)
                     contributions.map { it.player }.distinct().forEach { id -> Bukkit.getPlayer(id)?.sendMessage("Your KOTH result is available in /ekoth results.") }
                 }
             }
-            event.paymentReceipt?.let { receipt ->
-                runCompletionStep(event, "payment settlement") {
-                    if (!receipt.settle()) {
-                        logger(
-                            "KOTH '${event.arena.id}' completed but its paid-start journal could not be marked SETTLED; manual reconciliation is required",
-                            null,
-                        )
-                    }
-                }
-            }
+            settleConsumedStart(event)
             if (winner != null) {
                 runCompletionStep(event, "winner announcement") {
                     sendEventMessage(
                         event,
-                        lang.arenaMsg("koth.capture", "captured" to teamName(winner), "koth_name" to event.arena.name.arenaComponent()),
+                        when {
+                            decision != null -> overtimeMessages.judged(event.arena.name, finishName(event, winner), decision.reason)
+                            event.overtime != null -> overtimeMessages.victory(event.arena.name, finishName(event, winner))
+                            else -> lang.arenaMsg("koth.capture", "captured" to
+                                if (ledger != null) finishName(event, winner) else teamName(winner),
+                                "koth_name" to event.arena.name.arenaComponent())
+                        },
                     )
                 }
                 runCompletionStep(event, "capture victory sound") { playCaptureSound(event, CaptureCue.WIN) }
                 if (!event.isPrivateTest) {
+                    // If stats fail, keep its durable LIVE row unresolved. Never infer another series was first.
+                    val official = pioneerRounds.remove(event.id)
                     runCompletionStep(event, "statistics update") {
                         val wonAt = clock.instant()
                         // Use the final, accepted winner (including overtime), not regulation scores or challenge eligibility.
-                        val first = if (cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null)
-                            ServerFirst.candidate(event, winner, wonAt) { guilds.winnerName(winner) }
+                        val firstAvailable = cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null
+                        val result = if (firstAvailable || official != null)
+                            ServerFirst.candidate(event, winner, wonAt) {
+                                if (ledger != null && winner.mode == TeamMode.SOLO) ledger.soloName(winner.id)
+                                else guilds.winnerName(winner)
+                            }
                         else null
-                        if (first == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
-                        else if (stats.recordCandidate(first)) {
+                        if (!firstAvailable || result == null) stats.recordWin(event.id, winner.storageKey(), event.arena.id, wonAt)
+                        else if (stats.recordCandidate(result)) {
                             runCompletionStep(event, "server-first announcement") {
-                                sendEventMessage(event, first.serverFirstAnnouncement(event.arena.name))
+                                sendEventMessage(event, result.serverFirstAnnouncement(event.arena.name))
+                            }
+                        }
+                        if (official != null && result != null) runCompletionStep(event, "Blitz Pioneer settlement") {
+                            stats.blitzPioneer.finish(official, result)?.let { award ->
+                                sendEventMessage(event, award.pioneerAnnouncement())
                             }
                         }
                     }
@@ -752,8 +928,16 @@ class KothService(
                 runCompletionStep(event, "no-winner announcement") {
                     val reason = withheldReasons[event.id]
                     val held = candidate?.takeIf { reason != null }
-                    sendEventMessage(event, if (held == null) lang.arenaMsg("koth.no_winner", "koth_name" to event.arena.name.arenaComponent())
-                        else lang.arenaMsg(withheldMessage(reason!!), "captured" to teamName(held), "koth_name" to event.arena.name.arenaComponent()))
+                    val message = when {
+                        unranked -> overtimeMessages.unranked(event.arena.name, finishName(event, checkNotNull(candidate)),
+                            checkNotNull(reason))
+                        held != null -> lang.arenaMsg(withheldMessage(reason!!),
+                            "captured" to if (event.overtime != null) overtimeTeamName(held) else teamName(held),
+                            "koth_name" to event.arena.name.arenaComponent())
+                        candidate == null && event.overtime != null -> overtimeMessages.timeout(event.arena.name)
+                        else -> lang.arenaMsg("koth.no_winner", "koth_name" to event.arena.name.arenaComponent())
+                    }
+                    sendEventMessage(event, message)
                 }
             }
         } finally {
@@ -769,8 +953,9 @@ class KothService(
             }
         }
         if (winner == null && !event.isPrivateTest) {
-            runCompletionStep(event, "Discord no-winner notification") {
-                discordWebhook.sendNoWinner(event.id, event.arena.name)
+            runCompletionStep(event, "Discord outcome notification") {
+                if (unranked) discordWebhook.sendUnranked(event.id, event.arena.name, finishName(event, checkNotNull(candidate)))
+                else discordWebhook.sendNoWinner(event.id, event.arena.name)
             }
         }
         processQueue()
@@ -789,6 +974,10 @@ class KothService(
     }
 
     private fun cleanupEvent(event: KothEvent) {
+        // Only cancellations / withheld outcomes remain here. A credited result never becomes VOID.
+        if (pioneerRounds.remove(event.id) != null) runCompletionStep(event, "Blitz Pioneer cancellation") {
+            check(stats.blitzPioneer.cancel(event.id)) { "Blitz round ${event.id} needs reconciliation" }
+        }
         withheldReasons.remove(event.id)
         captureSoundLimiter.remove(event.id)
         lostSoundLimiter.remove(event.id)
@@ -816,7 +1005,15 @@ class KothService(
     private fun legacyPayoutPlan(event: KothEvent, winner: TeamId): List<LegacyReward> {
         protectedMatches[event.id]?.let { recipientBudgets[event.id] = it.config.maximumRecipientCommands }
         val arena = event.arena
-        val name = sanitizeName(teamName(winner))
+        // A judge may choose a prior participant who left. Vault uses the UUID. A name-targeted
+        // command is not allowed to follow that old name to a different account.
+        val soloDecision = event.resolution != null && winner.mode == TeamMode.SOLO
+        val name = sanitizeName(when {
+            soloDecision -> checkNotNull(event.resolution?.soloName(winner.id))
+            event.overtime != null && winner.mode == TeamMode.SOLO ->
+                checkNotNull(Bukkit.getPlayer(winner.id)) { "Overtime winner disconnected before payout planning" }.name
+            else -> teamName(winner)
+        })
         val guildId = winner.id.takeIf { winner.mode == TeamMode.GUILD }
         val ops = mutableListOf<LegacyReward>()
         val rewards = cfgLoader().rewards[(arena.rewardFamily ?: if (arena.keepInventory) "keep-inventory" else arena.family).lowercase()]
@@ -865,6 +1062,8 @@ class KothService(
             } else if ("{ALL_ONLINE}" in resolved) {
                 val recipients = guildId?.let { guilds.onlineMembers(it) } ?: Bukkit.getOnlinePlayers()
                 recipients.sortedBy { it.uniqueId.toString() }.forEach { recipient(it,resolved.replace("{ALL_ONLINE}",it.name),guildId != null) }
+            } else if (soloDecision && ("{PLAYER}" in command || "{FACTION}" in command)) {
+                console(winner.storageKey(), resolved) { Bukkit.getPlayer(winner.id)?.name == name }
             } else console(winner.storageKey(),resolved)
         }
         arena.rewards.forEach(::expand)
@@ -887,6 +1086,7 @@ class KothService(
         if (!checkRewardedStart(arena, kind)) return false
         val cfg = cfgLoader()
         if (!cfg.locks.state.allows(kind)) return false
+        if (cfg.schedule.weekly?.permits(arena.id, arena.family) == false) return false
         val now = clock.instant()
         val start = now.plusSeconds(delaySeconds.coerceAtLeast(0).toLong())
         val live = start.plusSeconds(warmupFor(arena))
@@ -955,20 +1155,26 @@ class KothService(
             while (true) {
                 val next = eventQueue.firstOrNull() ?: return
                 val arena = arenaResolver(next.arenaId)
+                val snapshot = if (next.state != QueuedEventState.COMPLETED && next.state != QueuedEventState.DISCARDED &&
+                    next.startSource == EventKind.SCHEDULED) cfgLoader() else null
+                if (snapshot != null && fenced(next, clock.instant(), arena, snapshot)) {
+                    if (eventQueue.firstOrNull() == next) return
+                    continue
+                }
                 if (next.state != QueuedEventState.COMPLETED && next.state != QueuedEventState.DISCARDED && arena != null && conflicts(arena)) return
                 val before = next
                 when (next.state) {
                     QueuedEventState.COMPLETED -> if (!compactCompleted(next)) return
                     QueuedEventState.DISCARDED -> if (!reconcileDiscarded(next)) return
-                    QueuedEventState.ACTIVATING -> resumeActivating(next)
-                    QueuedEventState.READY -> processReady(next)
+                    QueuedEventState.ACTIVATING -> resumeActivating(next, snapshot)
+                    QueuedEventState.READY -> processReady(next, snapshot)
                 }
                 if (eventQueue.firstOrNull() == before || eventQueue.firstOrNull()?.arenaId == before.arenaId) return
             }
         } finally { processingQueue = false }
     }
 
-    private fun processReady(next: QueuedEvent) {
+    private fun processReady(next: QueuedEvent, snapshot: EnthusiaKothConfig?) {
         val now = clock.instant()
         if (now.isBefore(next.nextAttemptAt)) return
         if (!scheduledClaimAllowsActivation(next)) return
@@ -983,7 +1189,8 @@ class KothService(
             removeInvalidQueued(next)
             return
         }
-        if (!cfgLoader().locks.state.allows(next.startSource)) {
+        val cfg = snapshot ?: cfgLoader()
+        if (!cfg.locks.state.allows(next.startSource)) {
             eventQueue[0] = retryLater(next, now)
             if (!persistQueue()) {
                 logger("Failed to persist retry timing for queued KOTH '${next.arenaId}'; the prior durable READY state is still recoverable", null)
@@ -1017,7 +1224,18 @@ class KothService(
         return !now.isBefore(next.scheduledAt.plusSeconds(cfgLoader().schedule.blitz.slotSeconds))
     }
 
-    private fun resumeActivating(next: QueuedEvent) {
+    private fun fenced(next: QueuedEvent, now: Instant, arena: KothArena?, cfg: EnthusiaKothConfig): Boolean {
+        if (next.startSource != EventKind.SCHEDULED) return false
+        if (cfg.schedule.weekly == null && next.occurrenceId?.startsWith("weekly:") != true) return false
+        if (now < next.scheduledAt) return true
+        val item = ScheduledOccurrence(next.occurrenceId.orEmpty(), next.arenaId, next.scheduledAt, next.teamMode)
+        if (WeeklyCalendar.admits(cfg, item, now) && (arena == null || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
+        logger("Skipping fenced KOTH slot ${next.occurrenceId} at ${next.scheduledAt}", null)
+        removeInvalidQueued(next)
+        return true
+    }
+
+    private fun resumeActivating(next: QueuedEvent, snapshot: EnthusiaKothConfig?) {
         val now = clock.instant()
         if (!scheduledClaimAllowsActivation(next)) return
         val arena = arenaResolver(next.arenaId)
@@ -1025,7 +1243,8 @@ class KothService(
             removeInvalidQueued(next)
             return
         }
-        if (!cfgLoader().locks.state.allows(next.startSource) || next.activationId == null) {
+        val cfg = snapshot ?: cfgLoader()
+        if (!cfg.locks.state.allows(next.startSource) || next.activationId == null) {
             retryActivation(next, now)
             return
         }
@@ -1055,11 +1274,16 @@ class KothService(
         }
         val now = clock.instant()
         val live = now.plusSeconds(warmupFor(arena))
+        // A delayed exclusive Blitz round may use only the remainder of its fixed play window.
+        val end = if (cfg.schedule.weekly != null && blitzRound != null)
+            next.scheduledAt.plusSeconds(arena.durationSeconds.toLong())
+        else live.plusSeconds(arena.durationSeconds.toLong())
+        if (live >= end) return false
         val event = KothEvent(
             id = activationId,
             arena = arena,
             startsAt = now,
-            endsAt = live.plusSeconds(arena.durationSeconds.toLong()),
+            endsAt = end,
             liveAt = live,
             state = EventState.ACTIVE,
             teamMode = if (arena.ignoreFactions) TeamMode.SOLO else next.teamMode,
@@ -1328,16 +1552,14 @@ class KothService(
             ?.sendMessage(lang.msg("command.error.refund_failed"))
     }
 
-    private fun resolveTeams(players: List<Player>, event: KothEvent): List<TeamId> =
-        players.mapNotNull { teamFor(it, event) }.distinct()
-
     private var allianceCache: Pair<Instant, Map<UUID, Set<UUID>>?>? = null
 
     /** Each team on the point mapped to the side it plays for; without allies-help every team is its own side. */
     private fun alliedSides(event: KothEvent, teams: List<TeamId>): Map<TeamId, TeamId> {
         if (!event.arena.alliesHelp) return teams.associateWith { it }
-        val holder = event.currentController?.takeIf { it.mode == TeamMode.GUILD }
-        // resolveTeams supplies distinct occupants. A lone guild may be helping an absent holder.
+        val overtime = event.overtime
+        val holder = event.currentController?.takeIf { it.mode == TeamMode.GUILD && overtime?.eligible(it) != false }
+        // A lone guild may be helping an absent holder.
         val needsAllianceCheck = if (holder != null) teams.any { it.mode == TeamMode.GUILD && it != holder }
             else teams.count { it.mode == TeamMode.GUILD } >= 2
         if (!needsAllianceCheck) return teams.associateWith { it }
@@ -1346,7 +1568,9 @@ class KothService(
         val graph = allianceCache?.takeIf { Duration.between(it.first, now).seconds < 5 }?.second
             ?: runCatching { guilds.allianceGraph() }.getOrNull().also { allianceCache = now to it }
             ?: return teams.associateWith { it }
-        return allySides(teams, holder) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
+        // An eliminated ally standing beside a finalist must not take the lead by login order.
+        val ordered = if (overtime != null && !overtime.openRace) teams.sortedByDescending { overtime.eligible(it) } else teams
+        return allySides(ordered, holder) { a, b -> graph[a.id]?.contains(b.id) == true || graph[b.id]?.contains(a.id) == true }
     }
 
     private fun consumeRecipientBudget(event: KothEvent): Boolean {
@@ -1375,7 +1599,18 @@ class KothService(
         .replace(Regex("<[^>]*>"), "")
         .filter { it.isLetterOrDigit() || it == '_' }
 
-    fun capperName(event: KothEvent): String? = event.currentController?.let(::teamName)
+    private fun finishName(event: KothEvent, team: TeamId): String =
+        if (team.mode == TeamMode.SOLO) event.resolution?.soloName(team.id) ?: overtimeTeamName(team)
+        else overtimeTeamName(team)
+
+    private fun overtimeTeamName(team: TeamId): String = when (team.mode) {
+        TeamMode.GUILD -> guilds.guildName(team.id)?.takeIf { it.isNotBlank() } ?: "Unknown guild"
+        TeamMode.SOLO -> Bukkit.getPlayer(team.id)?.name ?: "Unknown player"
+    }
+
+    fun capperName(event: KothEvent): String? = event.currentController?.let {
+        if (event.overtime != null) overtimeTeamName(it) else teamName(it)
+    }
 
     private fun locString(zone: CaptureZone): String {
         val world = Bukkit.getWorld(zone.worldName) ?: return "?,?,?"
@@ -1386,6 +1621,12 @@ class KothService(
     /** Tells each player on the point, above their hotbar, whether they are capturing, contested or still being held off. */
     private fun showCaptureStatus(event: KothEvent, playersInZone: List<Player>, contested: Boolean, cfg: EnthusiaKothConfig,
                                   sideOf: (Player) -> TeamId?) {
+        event.overtime?.let { overtime ->
+            if (playersInZone.isEmpty()) return
+            val message = overtimeMessages.action(overtime, overtime.remaining(clock.instant()), contested, capperName(event))
+            playersInZone.filter(notificationsEnabled).forEach { it.sendActionBar(message) }
+            return
+        }
         val controller = event.currentController
         val left = if (event.arena.family.equals("capture", true)) {
             (event.arena.captureSeconds - (controller?.let { event.scores[it] } ?: 0.0)).toLong().coerceAtLeast(0)
@@ -1439,6 +1680,35 @@ class KothService(
         return Bukkit.getOnlinePlayers().filter { player ->
             event.isParticipant(player.uniqueId) && player.world.name == zone.worldName && teamFor(player, event) == team &&
                 (player.location.x - centerX).let { it * it } + (player.location.z - centerZ).let { it * it } <= reach
+        }
+    }
+
+    /** One event-wide chat line. Only capture-region listeners and players on the point get the title and sound. */
+    private fun announceOvertime(event: KothEvent, overtime: ConquestOvertime, cfg: EnthusiaKothConfig, now: Instant) {
+        runActivationStep(event, "overtime announcement") {
+            sendEventMessage(event, overtimeMessages.opening(event.arena.name, overtime.openRace, overtime.remaining(now), event.resolution != null))
+        }
+        runActivationStep(event, "overtime effects") {
+            val listeners = captureSoundRecipients(event).filter { it.isOnline }
+            if (listeners.isEmpty()) return@runActivationStep
+            if (cfg.display.startTitle) {
+                val title = overtimeMessages.title(event.arena.name)
+                listeners.forEach { it.showTitle(title) }
+            }
+            if (!cfg.display.startEffects || !cfg.captureSounds.enabled) return@runActivationStep
+            val audience = listeners.mapTo(mutableSetOf()) { it.uniqueId }
+            KothSounds.OVERTIME.forEach { layer ->
+                val play = {
+                    if (events[event.id] === event && event.state == EventState.ACTIVE && event.overtime === overtime &&
+                        clock.instant() < overtime.deadline && cfgLoader().captureSounds.enabled && cfgLoader().display.startEffects) {
+                        captureSoundRecipients(event).filter { it.isOnline && it.uniqueId in audience }.forEach { player ->
+                            runCatching { player.playSound(player.location, layer.sound, org.bukkit.SoundCategory.PLAYERS, layer.volume, layer.pitch) }
+                                .onFailure { logger("Could not play KOTH overtime cue for a recipient", it) }
+                        }
+                    }
+                }
+                if (layer.delayTicks == 0L) play() else scheduleSound(layer.delayTicks, play)
+            }
         }
     }
 

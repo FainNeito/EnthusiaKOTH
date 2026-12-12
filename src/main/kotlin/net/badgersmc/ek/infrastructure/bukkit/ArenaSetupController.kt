@@ -1,6 +1,6 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
-import net.badgersmc.ek.domain.CaptureShape
+import net.badgersmc.ek.infrastructure.display.ZoneBorderService
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import io.papermc.paper.event.player.AsyncChatEvent
@@ -173,7 +173,9 @@ class ArenaSetupController(
                 put(SetupAction.HEIGHT, icon(Material.SCAFFOLDING, "height", lore = "height-hint"))
                 put(SetupAction.CENTER, icon(Material.COMPASS, "center", center, "center-hint"))
                 put(SetupAction.RADIUS, icon(Material.TARGET, "radius", a.radius, "adjust-radius"))
-                put(SetupAction.SHAPE, icon(if (a.captureShape == "circle") Material.SNOWBALL else Material.STONE_BUTTON, "shape", MenuStyle.label(a.captureShape), "shape-hint"))
+                put(SetupAction.SHAPE, if (a.captureFootprint != null)
+                    icon(Material.MAP, "shape", "Custom footprint", listOf(MenuStyle.text("Defined by capture-footprint in config.yml.")))
+                else icon(if (a.captureShape == "circle") Material.SNOWBALL else Material.STONE_BUTTON, "shape", MenuStyle.label(a.captureShape), "shape-hint"))
                 put(SetupAction.PREVIEW, icon(Material.ENDER_EYE, "preview", lore = "preview-hint"))
                 if (draft.creating) put(SetupAction.FAMILY, icon(MenuStyle.familyIcon(a.family), "family", MenuStyle.label(a.family), "family-hint"))
             }
@@ -250,7 +252,8 @@ class ArenaSetupController(
                     SetupAction.NAME -> { requestDisplayName(player, draft); return@guarded }
                     SetupAction.DURATION -> draft.arena = a.copy(durationSeconds = (a.durationSeconds + if (right) -60 else 60).coerceIn(15, 86400))
                     SetupAction.CAPTURE -> draft.arena = a.copy(captureSeconds = (a.captureSeconds + if (right) -15 else 15).coerceIn(1, 86400))
-                    SetupAction.SHAPE -> draft.arena = a.copy(captureShape = if (a.captureShape == "circle") "square" else "circle")
+                    SetupAction.SHAPE -> if (a.captureFootprint == null)
+                        draft.arena = a.copy(captureShape = if (a.captureShape == "circle") "square" else "circle")
                     SetupAction.RADIUS -> draft.arena = a.copy(radius = (a.radius + if (right) -1 else 1).coerceIn(.5, 256.0))
                     SetupAction.ALLIES -> draft.arena = a.copy(alliesHelp = !a.alliesHelp)
                     SetupAction.INVENTORY -> draft.arena = a.copy(keepInventory = !a.keepInventory)
@@ -458,9 +461,7 @@ class ArenaSetupController(
         val a = draft.arena
         val points = mutableListOf<PositionConfig>()
         // The capture area as it will really be, in the arena's chosen shape.
-        if (a.radius.isFinite() && a.radius in .1..256.0) points += net.badgersmc.ek.infrastructure.display.ZoneBorderService.outlinePoints(
-            CaptureShape.parse(a.captureShape) ?: CaptureShape.SQUARE, a.center.x, a.center.z, a.radius, a.center.y + .1,
-        ).map { (x, y, z) -> PositionConfig(x, y, z) }
+        points += ZoneBorderService.previewPoints(a).map { (x, y, z) -> PositionConfig(x, y, z) }
         if (draft.boundaryReady && a.worldGuardRegion == null) {
             val p = a.protectedRegion.corner1; val q = a.protectedRegion.corner2
             val corners = listOf(PositionConfig(p.x, p.y, p.z), PositionConfig(q.x, p.y, p.z), PositionConfig(q.x, p.y, q.z), PositionConfig(p.x, p.y, q.z),

@@ -1,5 +1,6 @@
 package net.badgersmc.ek.infrastructure.display
 
+import net.badgersmc.ek.config.ArenaConfig
 import net.badgersmc.ek.domain.CaptureShape
 import net.badgersmc.ek.domain.CaptureZone
 import org.bukkit.Color
@@ -11,7 +12,7 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 
 /**
- * Outlines a static capture point with gold dust along its edge, square or circle as the zone is shaped, redrawn twice a second for
+ * Outlines a static square, circle or custom capture footprint with gold dust, redrawn twice a second for
  * players within [VIEW_DISTANCE] blocks. Particles don't show through walls and leave nothing in the world.
  * Managed per event and cancelled when the KOTH ends.
  */
@@ -42,6 +43,20 @@ class ZoneBorderService(private val plugin: JavaPlugin) {
                 CaptureShape.CIRCLE -> circlePoints(centerX, centerZ, half, y)
             }
 
+        internal fun outlinePoints(zone: CaptureZone, y: Double): List<Triple<Double, Double, Double>> =
+            zone.footprint?.outline?.map { (x, z) -> Triple(x, y, z) }
+                ?: outlinePoints(zone.shape, zone.centerX, zone.centerZ, zone.halfWidth, y)
+
+        /** The staff setup preview uses the same mask and elevation as live scoring. */
+        internal fun previewPoints(arena: ArenaConfig): List<Triple<Double, Double, Double>> {
+            val y = arena.center.y + .1
+            if (arena.captureFootprint != null)
+                return arena.fixedFootprint()?.outline?.map { (x, z) -> Triple(x, y, z) }.orEmpty()
+            if (arena.radius !in .1..256.0) return emptyList()
+            return outlinePoints(CaptureShape.parse(arena.captureShape) ?: CaptureShape.SQUARE,
+                arena.center.x, arena.center.z, arena.radius, y)
+        }
+
         /** Points along the square's four edges, every [SPACING] blocks, spread wider on large zones to stay under [MAX_POINTS]. */
         internal fun squarePoints(minX: Double, minZ: Double, maxX: Double, maxZ: Double, y: Double): List<Triple<Double, Double, Double>> {
             val corners = listOf(minX to minZ, maxX to minZ, maxX to maxZ, minX to maxZ)
@@ -66,7 +81,7 @@ class ZoneBorderService(private val plugin: JavaPlugin) {
         world.entities.filter { it.scoreboardTags.contains(BORDER_TAG) }.forEach { it.remove() }
         val y = zone.objectiveY + 0.1
         val center = Location(world, (zone.minX + zone.maxX) / 2.0, y, (zone.minZ + zone.maxZ) / 2.0)
-        val points = outlinePoints(zone.shape, zone.centerX, zone.centerZ, zone.halfWidth, y).map { (x, py, z) -> Location(world, x, py, z) }
+        val points = outlinePoints(zone, y).map { (x, py, z) -> Location(world, x, py, z) }
         val range = (VIEW_DISTANCE + hypot(zone.maxX - zone.minX, zone.maxZ - zone.minZ) / 2).let { it * it }
         outlines[eventKey] = plugin.server.scheduler.runTaskTimer(plugin, Runnable {
             world.players.filter { it.location.distanceSquared(center) <= range }.forEach { player ->

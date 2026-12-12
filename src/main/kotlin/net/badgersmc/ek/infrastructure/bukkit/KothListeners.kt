@@ -23,6 +23,18 @@ class KothListeners(
     private val lang: net.badgersmc.nexus.i18n.LangService,
 ) : Listener {
     @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    fun onObjectiveMove(event: org.bukkit.event.player.PlayerMoveEvent) {
+        if (event.isCancelled) return
+        val to = event.to ?: return
+        val from = event.from
+        if (from.x == to.x && from.z == to.z && from.y == to.y && from.world === to.world) return
+        kothService.objectiveCrossing(event.player.uniqueId, from, to)
+    }
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
+    fun onObjectiveTeleport(event: org.bukkit.event.player.PlayerTeleportEvent) = onObjectiveMove(event)
+
+    @EventHandler(priority = org.bukkit.event.EventPriority.MONITOR, ignoreCancelled = true)
     fun onContestDamage(event: EntityDamageByEntityEvent) {
         if (event.isCancelled || !event.finalDamage.isFinite() || event.finalDamage <= 0.0) return
         val victim = event.entity as? org.bukkit.entity.Player ?: return

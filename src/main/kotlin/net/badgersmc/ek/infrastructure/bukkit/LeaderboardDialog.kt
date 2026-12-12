@@ -54,6 +54,7 @@ class LeaderboardDialog(
     /** Whether the Enthusia pack's leaderboard art is available (Nexo installed, or forced on in config). */
     private val art: () -> Boolean = { false },
     private val first: (LeaderboardSide) -> Component? = { null },
+    private val pioneer: (LeaderboardSide) -> Component? = { null },
 ) {
     data class View(val period: String = "lifetime", val side: LeaderboardSide = LeaderboardSide.PLAYERS, val page: Int = 1)
 
@@ -88,6 +89,7 @@ class LeaderboardDialog(
             .append(Component.text("Page ${board.page} of ${board.pages}", if (themed) MenuStyle.CREAM else MenuStyle.MUTED))
         val lines = mutableListOf(if (themed) LeaderboardArt.banner(heading) else heading)
         if (view.period == "lifetime") first(view.side)?.let { lines += it }
+        if (view.period == "lifetime") pioneer(view.side)?.let { lines += it }
         if (board.rows.isEmpty()) lines += Component.text("No wins yet in this period", MenuStyle.MUTED)
         board.rows.forEach { row -> lines += line(row, themed) }
         if (themed) lines += LeaderboardArt.divider()

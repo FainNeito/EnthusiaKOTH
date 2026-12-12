@@ -37,3 +37,8 @@ be followed immediately by CANCELLED when a handler invokes an authorized stop.
 Avoid reentrant administrative actions unless that behavior is intentional.
 
 This API has local regression coverage; no live companion integration is claimed.
+
+An opted-in [Conquest overtime](conquest-overtime.md) keeps the same event ID and does not
+emit a second `STARTED`. Snapshots produced during the tiebreak expose its hard deadline in
+`endsAt`. Regulation scores are frozen: even an empty score map can have a valid overtime
+winner. Wait for `COMPLETED` and use `snapshot.winner` rather than expiring a match locally.

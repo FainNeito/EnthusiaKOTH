@@ -29,15 +29,24 @@ class ScheduleService(
     private val arenas: () -> Map<String, KothArena>,
     private val stateStore: ScheduleStateStore,
     private val clock: Clock,
-    private val warningSink: (arenaId: String, minutes: Int) -> Unit,
+    private val warningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
     private val logger: (String) -> Unit,
     private val discordWarningMinutes: () -> Int = { 0 },
     private val discordWarningSink: (arenaId: String, minutes: Int) -> Unit = { _, _ -> },
     private val announceCrownFinal: (ScheduledOccurrence) -> Unit = {},
+    private val exactWarningSink: ((arenaId: String, remainingSeconds: Int) -> Unit)? = null,
 ) {
     companion object {
         /** "1 minute" or "N minutes", for the pre-start warning. */
         fun startsIn(minutes: Int): String = if (minutes == 1) "1 minute" else "$minutes minutes"
+
+        internal fun startsInSeconds(seconds: Int): String {
+            val minutes = seconds / 60
+            val rest = seconds % 60
+            if (rest == 0) return startsIn(minutes)
+            val tail = if (rest == 1) "1 second" else "$rest seconds"
+            return if (minutes == 0) tail else "${startsIn(minutes)} $tail"
+        }
 
         internal val MAX_CATCH_UP: Duration = Duration.ofMinutes(10)
         private const val WAIT_WORLD = "wait-world:"
@@ -87,7 +96,12 @@ class ScheduleService(
                 if (warningAt.isAfter(from) && !warningAt.isAfter(now)) {
                     val claim = "warning:${occurrence.id}"
                     if (stateStore.claim(claim, warningAt)) {
-                        warningSink(occurrence.arenaId, (warningSeconds + 59) / 60)
+                        // A delayed tick may leave only seconds before a Blitz start. Keep the old
+                        // minute callback for consumers that do not opt into precise in-game text.
+                        val left = Duration.between(now, occurrence.instant)
+                        val seconds = left.seconds.toInt() + if (left.nano == 0) 0 else 1
+                        if (exactWarningSink != null) exactWarningSink.invoke(occurrence.arenaId, seconds)
+                        else warningSink(occurrence.arenaId, (warningSeconds + 59) / 60)
                         announceCrownFinal(occurrence)
                         if (!stateStore.commit(claim)) {
                             logger("KOTH warning claim '$claim' was delivered but could not be marked committed")
@@ -121,6 +135,12 @@ class ScheduleService(
 
         var retryCursor: Instant? = null
         due.forEach { occurrence ->
+            if (!WeeklyCalendar.admits(cfg, occurrence, now)) {
+                if (invalidLogged.add("fenced:${occurrence.id}")) {
+                    logger("KOTH scheduled occurrence '${occurrence.id}' does not own this weekly slot; skipped")
+                }
+                return@forEach
+            }
             val arena = loaded[occurrence.arenaId]
             if (arena == null) {
                 // A late world is not a failed queue write. Persist the original slot once and keep the
@@ -170,6 +190,7 @@ class ScheduleService(
         val occurrence = ScheduledOccurrence(key.removePrefix(WAIT_WORLD), arenaId, row.occurrence, row.teamMode ?: return@mapNotNull null)
         when {
             cfg.arenas[arenaId]?.enabled != true || worldWaitExpired(occurrence, now, cfg) ||
+                (occurrence.instant <= now && !WeeklyCalendar.admits(cfg, occurrence, now)) ||
                 stateStore.claimStatus("start:${occurrence.id}") == ScheduleClaimStatus.COMMITTED -> {
                 stateStore.release(key)
                 null
@@ -181,6 +202,10 @@ class ScheduleService(
 
     /** True when no evaluation-cursor retry is required; the start: row is the queue's activation fence. */
     private fun handOff(occurrence: ScheduledOccurrence, arena: KothArena): Boolean {
+        // Preserve the original durable normal handoff across opt-in. Do not claim it twice under a new ID.
+        if (occurrence.id.startsWith("weekly:") && BlitzRound.parse(occurrence.id) == null &&
+            cfgLoader().schedule.weekly?.let { occurrence.instant < it.blitzFrom } == true &&
+            stateStore.priorRegularStart(occurrence.instant, occurrence.arenaId, occurrence.teamMode)) return true
         val claim = "start:${occurrence.id}"
         val status = stateStore.claimStatus(claim)
         val recoveringPending = status == ScheduleClaimStatus.PENDING
@@ -280,6 +305,7 @@ class ScheduleService(
     fun occurrencesForDate(date: LocalDate): List<ScheduledOccurrence> {
         val cfg = cfgLoader()
         if (!cfg.schedule.enabled) return emptyList()
+        if (cfg.schedule.weekly != null) return WeeklyCalendar.occurrences(cfg, date)
         val result = mutableListOf<ScheduledOccurrence>()
         val roster = scheduleRoster(cfg, arenas())
         addArenaOccurrences(date, cfg.schedule.zone, result, roster)
@@ -332,9 +358,13 @@ class ScheduleService(
         val roster = scheduleRoster(cfg, candidates)
         var date = startDate
         while (!date.isAfter(endDate)) {
-            addArenaOccurrences(date, zone, result, roster)
-            addLegacyOccurrences(date, zone, cfg, result, roster)
-            addBlitzOccurrences(date, zone, cfg, result, roster)
+            if (cfg.schedule.weekly != null) {
+                result += WeeklyCalendar.occurrences(cfg, date)
+            } else {
+                addArenaOccurrences(date, zone, result, roster)
+                addLegacyOccurrences(date, zone, cfg, result, roster)
+                addBlitzOccurrences(date, zone, cfg, result, roster)
+            }
             date = date.plusDays(1)
         }
         val warningSeconds = maxOf(
@@ -438,10 +468,7 @@ class ScheduleService(
     }
 
     private fun scheduledTeamMode(arena: ScheduleArena, date: LocalDate, index: Int, configured: String): TeamMode {
-        if (arena.ignoreFactions) return TeamMode.SOLO
-        if (arena.family.equals("conquest", ignoreCase = true)) return TeamMode.GUILD
-        val stableKey = "${date.toEpochDay()}:${arena.id}:$index:$configured"
-        return if (Math.floorMod(stableKey.hashCode(), 2) == 0) TeamMode.SOLO else TeamMode.GUILD
+        return scheduledMode(arena.id, arena.family, arena.ignoreFactions, date, index, configured)
     }
 
     private fun dailyOrder(date: LocalDate, available: Collection<ScheduleArena>): List<ScheduleArena> {

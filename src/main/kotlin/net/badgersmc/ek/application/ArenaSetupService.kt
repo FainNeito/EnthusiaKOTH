@@ -61,7 +61,8 @@ class ArenaSetupService(
         val points = listOf(a.center, a.protectedRegion.corner1, a.protectedRegion.corner2)
         if (points.any { !it.x.isFinite() || !it.y.isFinite() || !it.z.isFinite() } ||
             !a.radius.isFinite() || a.radius <= 0 || a.radius > 256 ||
-            !a.movingSquareSize.isFinite() || a.movingSquareSize <= 0) add(SetupIssue.GEOMETRY)
+            !a.movingSquareSize.isFinite() || a.movingSquareSize <= 0 ||
+            (a.captureFootprint != null && a.fixedFootprint() == null)) add(SetupIssue.GEOMETRY)
         if (a.durationSeconds <= 0 || a.durationSeconds > 86400 || a.captureSeconds <= 0 ||
             (a.family != "moving" && a.captureSeconds > a.durationSeconds)) add(SetupIssue.TIMING)
         if (a.worldGuardRegion != null) {

@@ -170,6 +170,9 @@ class DiscordWebhookService internal constructor(
     }
     fun sendCapture(eventId: UUID, kothName: String, winner: TeamId, wasContested: Boolean) = terminal(eventId, DiscordMessageType.WINNER,
         values(kothName) + mapOf("winner" to resolveName(winner), "status" to if (wasContested) "Won after contest" else "Captured", "event_id" to eventId.toString()))
+    fun sendUnranked(eventId: UUID, kothName: String, name: String) = terminal(eventId, DiscordMessageType.WINNER,
+        values(kothName) + mapOf("winner" to "${name.stripColors()} (unranked, no rewards)",
+            "status" to "Unranked objective win", "event_id" to eventId.toString()))
     fun sendCancelled(eventId: UUID, kothName: String, reason: String) = terminal(eventId, DiscordMessageType.CANCELLED,
         values(kothName) + mapOf("reason" to reason, "status" to "Cancelled", "event_id" to eventId.toString()))
     fun sendNoWinner(eventId: UUID, kothName: String) = terminal(eventId, DiscordMessageType.NO_WINNER,
