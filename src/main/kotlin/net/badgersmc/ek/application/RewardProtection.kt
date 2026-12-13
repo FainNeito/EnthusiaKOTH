@@ -15,7 +15,11 @@ data class RewardProtectionConfig(
     val maximumRecipientCommands: Int = 1,
     val repeatedOpponentWindowHours: Int = 24,
     val maximumRepeatedWins: Int = 2,
-)
+    val allowUnopposedStandardWins: Boolean = false,
+) {
+    internal fun forRound(blitz: Boolean): RewardProtectionConfig =
+        if (allowUnopposedStandardWins && !blitz) copy(requireOpposition = false) else this
+}
 
 data class ProtectionRoster(val alliances: Map<UUID, Set<UUID>>, val memberships: Map<UUID, Set<UUID>>)
 data class AccountEvidence(val firstSeen: Instant, val playedSeconds: Long)
@@ -113,9 +117,10 @@ class ProtectedMatch(val config: RewardProtectionConfig, val mode: TeamMode, ros
     }
 
     fun sameSide(a: TeamId, b: TeamId): Boolean = side(a).any { it in side(b) }
-    fun observe(teams: List<TeamId>, controller: TeamId?, earnedScore: Boolean) {
+    fun observe(teams: List<TeamId>, controller: TeamId?, earnedScore: Boolean,
+                scorers: Collection<TeamId> = listOfNotNull(controller?.takeIf { earnedScore })) {
         observed.addAll(teams)
-        if (earnedScore && controller != null) scoring.merge(controller, 1, Int::plus)
+        scorers.forEach { scoring.merge(it, 1, Int::plus) }
         if (earnedScore && controller != null) {
             lastScoringController?.takeIf { !sameSide(it, controller) }?.let { transfers.add(it to controller) }
             lastScoringController = controller

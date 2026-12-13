@@ -51,16 +51,17 @@ class ProtectedRewardsIntegrationTest {
         every { store.reserve(any(),any(),any(),any(),any(),any(),any()) } returns true
     }
     @AfterEach fun cleanup()=unmockkAll()
-    private fun game(sink:MatchProgressionSink? = null,progression:ProgressionPolicy=ProgressionPolicy(),protection:RewardProtectionConfig=RewardProtectionConfig(enabled=true),afterScore:(KothService)->Unit={}):KothService {
+    private fun game(sink:MatchProgressionSink? = null,progression:ProgressionPolicy=ProgressionPolicy(),protection:RewardProtectionConfig=RewardProtectionConfig(enabled=true),presence:Boolean=false,afterScore:(KothService)->Unit={}):KothService {
         val arena=KothArena("hill","score",CaptureZone("hill","world",Location(world,0.0,75.0,0.0),Location(world,10.0,85.0,10.0)),durationSeconds=120,captureSeconds=10,
             rewards=listOf("give {CONTRIBUTORS} diamond 1","give {ALL_ONLINE} gold_ingot 1"))
-        val s=KothService(cfgLoader={ EnthusiaKothConfig(rewardProtection=protection,display=DisplayConfig(false),rewards=mapOf("score" to RewardConfig(guildVaultMoney=10.0))) },
+        val s=KothService(cfgLoader={ EnthusiaKothConfig(presenceScoring=presence,rewardProtection=protection,display=DisplayConfig(false),rewards=mapOf("score" to RewardConfig(guildVaultMoney=10.0))) },
             stats=stats,economy=mockk(relaxed=true),guilds=guilds,displayService=mockk(relaxed=true),fireworkService=mockk(relaxed=true),discordWebhook=mockk(relaxed=true),zoneBorderService=mockk(relaxed=true),
             lang=lang,arenaResolver={arena},queueStore=InMemoryEventQueueStore(),clock=clock,logger={_,_->},protectionStore=store,
             legacyRewards = payoutJournal(),
             progressionSink=sink,progressionPolicy={progression})
         assertTrue(s.startEvent(arena,teamMode=TeamMode.GUILD))
-        hill=listOf(enemy); repeat(30) { s.tick() }
+        hill=if (presence) listOf(p1,p2,enemy) else listOf(enemy)
+        repeat(30) { s.tick() }
         hill=listOf(p1,p2); repeat(41) { s.tick() }
         afterScore(s)
         now=now.plusSeconds(120); s.tick(); return s
@@ -81,6 +82,17 @@ class ProtectedRewardsIntegrationTest {
         verify(exactly=1) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
         verify(exactly=0) { lang.msg("koth.no_winner",*anyVararg()) }
     }
+    @Test fun `standard payout exception leaves blitz opposition required`() {
+        val config = RewardProtectionConfig(enabled=true, allowUnopposedStandardWins=true)
+        assertTrue(config.forRound(blitz=true).requireOpposition)
+        assertTrue(config.requireOpposition)
+        every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
+        game(protection=config)
+        verify(exactly=1) { store.reserve(any(),any(),any(),emptySet(),any(),match { !it.requireOpposition },any()) }
+        verify(exactly=1) { guilds.depositToVault(a,10.0,any()) }
+        verify(exactly=1) { stats.recordWin(any(), "guild:$a", "hill", any()) }
+    }
+
     @Test fun `unopposed capture wins and pays when opposition is not required`() {
         every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
         game(protection=RewardProtectionConfig(enabled=true,requireOpposition=false))
@@ -100,6 +112,27 @@ class ProtectedRewardsIntegrationTest {
         val sink=mockk<MatchProgressionSink>(relaxed=true)
         game(sink,ProgressionPolicy(enabled=true,minimumScoringSeconds=1,minimumOppositionSeconds=30))
         verify(exactly=1) { sink.complete(any(),match { it.minimumOppositionSeconds==30 }) }
+    }
+    @Test fun `crowded hill credits both guilds and verifies the longer presence once`() {
+        val sink = mockk<MatchProgressionSink>(relaxed = true)
+        game(sink, ProgressionPolicy(enabled = true, minimumScoringSeconds = 1, minimumOppositionSeconds = 30),
+            presence = true) { service ->
+            val event = checkNotNull(service.activeEvent)
+            assertEquals(listOf(71, 30), event.standings().map { it.second })
+        }
+        verify(exactly = 1) { sink.complete(match { result ->
+            result.winner == "guild:$a" && result.evidence.contestedSeconds == 30 &&
+                result.evidence.opposingScoreSeconds == 30 && result.oppositionSeconds == 30 &&
+                result.contributions.filter { it.eligible }.map { it.player }.toSet() == ids.take(2).toSet()
+        }, any()) }
+    }
+    @Test fun `withheld winner retains objective evidence without granting credit`() {
+        val sink = mockk<MatchProgressionSink>(relaxed = true)
+        game(sink, ProgressionPolicy(enabled = true), RewardProtectionConfig(enabled = true, minimumOppositionSeconds = 31))
+        verify(exactly = 1) { sink.complete(match { result ->
+            result.winner == null && result.contributions.none { it.eligible } &&
+                result.evidence.opposingScoreSeconds == 30 && result.oppositionSeconds == 30
+        }, any()) }
     }
     @Test fun `failed durable reservation never issues rewards or statistics`() {
         every { store.reserve(any(),any(),any(),any(),any(),any(),any()) } throws java.sql.SQLException("disk")

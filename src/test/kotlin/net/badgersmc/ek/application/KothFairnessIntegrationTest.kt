@@ -55,15 +55,111 @@ class KothFairnessIntegrationTest {
         every { guilds.guildName(guild) } returns "Guild"
     }
     @AfterEach fun cleanup() = unmockkAll()
-    private fun service(minimumTeams: Int = 0, mute: Boolean = false, localAudience: Boolean = false): KothService {
+    private fun sharedHill(family: String): KothArena {
+        val world = mockk<org.bukkit.World>()
+        every { world.name } returns "hill"
+        every { Bukkit.getWorld("hill") } returns world
+        fun location(x: Double, y: Double) = org.bukkit.Location(world, x, y, x)
+        val point = CaptureZone("hill", "hill", location(-2.0, 75.0), location(2.0, 85.0))
+        val inside = location(0.0, 80.0)
+        for (p in listOf(capper, idle)) {
+            every { p.world } returns world
+            every { p.location } returns inside
+            every { p.gameMode } returns GameMode.SURVIVAL
+            every { p.isValid } returns true
+            every { p.isDead } returns false
+        }
+        return arena().copy(family = family, zone = point, movingSquareSize = 2.0)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "score", "moving", "conquest", "ignoreFactions"])
+    fun `solo presence scores guildmates independently across formats`(family: String) {
+        val s = service(presence = true)
+        val forced = family == "ignoreFactions"
+        val hill = if (forced) sharedHill("capture").copy(ignoreFactions = true) else sharedHill(family)
+        assertTrue(s.startEvent(hill, teamMode = if (forced) TeamMode.GUILD else TeamMode.SOLO))
+        val e = s.activeEvent!!
+        s.tick()
+        val a = TeamId(TeamMode.SOLO, capper.uniqueId)
+        val b = TeamId(TeamMode.SOLO, idle.uniqueId)
+        assertEquals(mapOf(a to 1.0, b to 1.0), e.scores)
+        assertTrue(e.overtimeEnabled)
+        every { idle.isDead } returns true
+        s.tick()
+        assertSame(e, s.activeEvent)
+        assertEquals(mapOf(a to 2.0, b to 1.0), e.scores)
+        assertEquals(1L, e.scoringParticipation.playerSeconds(b, idle.uniqueId))
+        verify(exactly = 0) { Bukkit.getOfflinePlayer(any<UUID>()) }
+    }
+
+    @Test fun `blitz presence awards both players without extending its slot`() {
+        val hill = sharedHill("score")
+        val s = service(presence = true, scheduled = hill)
+        assertTrue(s.queueStart(hill, occurrenceId = "blitz:2026-10-08:0:1600:r1of3:capture:${now.toEpochMilli()}"))
+        s.processQueue()
+        val e = s.activeEvent!!
+        s.tick()
+        assertEquals(2, e.scores.size)
+        assertFalse(e.overtimeEnabled)
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "score", "moving", "conquest"])
+    fun `private practice uses presence only for participants`(family: String) {
+        val s = service(presence = true)
+        assertTrue(s.startPrivateTest(sharedHill(family), capper.uniqueId,
+            EnthusiaKothConfig(presenceScoring = true), TeamMode.SOLO, PrivateTestAccess.OWNER_ONLY, false))
+        val e = s.activeEvent!!
+        s.tick()
+        assertSame(e, s.activeEvent)
+        assertEquals(mapOf(TeamId(TeamMode.SOLO, capper.uniqueId) to 1.0), e.scores)
+        verify(exactly = 0) { idle.activePotionEffects }
+    }
+    @Test fun `guild presence credits both sides once and ignores capture threshold`() {
+        val rival = UUID.randomUUID()
+        val third = mockk<Player>(relaxed = true)
+        every { third.uniqueId } returns UUID.randomUUID()
+        every { guilds.playerGuildId(third) } returns rival
+        every { Bukkit.getOnlinePlayers() } returns mutableListOf(capper, idle, third)
+        for (p in listOf(idle, third)) {
+            every { p.gameMode } returns GameMode.SURVIVAL
+            every { p.isValid } returns true
+            every { p.isDead } returns false
+            every { zone.contains(p.location) } returns true
+        }
+        val s = service(presence = true)
+        assertTrue(s.startEvent(arena(), teamMode = TeamMode.GUILD))
+        val e = s.activeEvent!!
+        val a = TeamId(TeamMode.GUILD, guild)
+        val b = TeamId(TeamMode.GUILD, rival)
+        s.tick()
+        assertEquals(mapOf(a to 1.0, b to 1.0), e.scores)
+        assertEquals(setOf(capper.uniqueId, idle.uniqueId), e.scoringParticipation.snapshot().getValue(a).keys)
+        assertEquals(1, e.scoringParticipation.playerSeconds(b, third.uniqueId))
+        every { third.isDead } returns true
+        s.tick()
+        assertSame(e, s.activeEvent)
+        assertEquals(mapOf(a to 2.0, b to 1.0), e.scores)
+        val vanished = mockk<org.bukkit.metadata.MetadataValue>()
+        every { vanished.asBoolean() } returns true
+        every { capper.getMetadata("vanished") } returns mutableListOf(vanished)
+        every { idle.gameMode } returns GameMode.SPECTATOR
+        s.tick()
+        assertEquals(mapOf(a to 2.0, b to 1.0), e.scores)
+        // Only the first two samples inspect effects. The vanished player is skipped before removal.
+        verify(exactly = 2) { capper.activePotionEffects }
+    }
+    private fun service(minimumTeams: Int = 0, mute: Boolean = false, localAudience: Boolean = false, presence: Boolean = false,
+                        scheduled: KothArena? = null): KothService {
         val lang = mockk<LangService>(relaxed = true)
         every { lang.msg(any(), *anyVararg()) } answers { Component.text(firstArg<String>()) }
         return KothService(
-            cfgLoader = { EnthusiaKothConfig(display = DisplayConfig(false), fairness = FairnessConfig(minimumParticipatingTeams = minimumTeams)) },
+            cfgLoader = { EnthusiaKothConfig(presenceScoring = presence, display = DisplayConfig(false), fairness = FairnessConfig(minimumParticipatingTeams = minimumTeams)) },
             stats = stats, economy = mockk(relaxed = true), guilds = guilds,
             displayService = mockk(relaxed = true), fireworkService = mockk(relaxed = true),
             discordWebhook = mockk(relaxed = true), zoneBorderService = mockk(relaxed = true), lang = lang,
-            arenaResolver = { null }, queueStore = InMemoryEventQueueStore(), clock = Clock.fixed(now, ZoneOffset.UTC),
+            arenaResolver = { scheduled }, queueStore = InMemoryEventQueueStore(), clock = Clock.fixed(now, ZoneOffset.UTC),
             logger = { _, _ -> }, notificationsEnabled = { !mute || it !== idle },
             legacyRewards = payoutJournal(),
             objectiveMarkerService = mockk(relaxed = true),

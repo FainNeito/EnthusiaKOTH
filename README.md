@@ -120,6 +120,8 @@ The bundled current implementation uses a custom named redstone-torch item by de
 
 ### Capture KOTH
 
+With [presence scoring](docs/guild-presence.md) enabled, all arena families use cumulative time on the objective. This replaces the normal capture threshold and contested scoring rules described below. Solo players score independently and each guild scores once per second in guild rounds.
+
 A standard capture-zone KOTH. Players/guilds fight for control of a fixed square objective.
 
 Important configurable behavior includes:

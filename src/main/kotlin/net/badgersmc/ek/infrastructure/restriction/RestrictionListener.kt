@@ -1,6 +1,9 @@
 package net.badgersmc.ek.infrastructure.restriction
 
 import net.badgersmc.ek.application.KothService
+import net.badgersmc.ek.application.subjectToHillVisibility
+import net.badgersmc.ek.domain.EventState
+import org.bukkit.event.entity.EntityPotionEffectEvent
 import net.badgersmc.ek.domain.KothEvent
 import net.badgersmc.ek.toComponent
 import org.bukkit.Material
@@ -29,6 +32,23 @@ class RestrictionListener(
     private val kothService: KothService,
     private val restrictions: RestrictionService,
 ) : Listener {
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    fun onPotion(event: EntityPotionEffectEvent) {
+        val player = event.entity as? Player ?: return
+        if (event.newEffect?.type?.key?.key != "invisibility" ||
+            event.cause == EntityPotionEffectEvent.Cause.PLUGIN || !player.subjectToHillVisibility()) return
+        val loc = player.location
+        if (events().any { match ->
+            if (!match.presenceScoring || !match.liveAnnounced || match.state != EventState.ACTIVE ||
+                !match.isParticipant(player.uniqueId)) return@any false
+            val zone = match.arena.zone
+            if (!match.arena.family.equals("moving", true)) return@any zone.contains(loc)
+            val point = match.movingPoint ?: return@any false
+            loc.world?.name == zone.worldName &&
+                KothService.isMovingCaptureEligible(zone, loc.x, loc.y, loc.z, point.first, point.third)
+        }) event.isCancelled = true
+    }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onInteract(event: PlayerInteractEvent) {

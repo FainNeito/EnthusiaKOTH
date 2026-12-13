@@ -12,7 +12,7 @@ These are two public records, not player tags, a second payout, or a seasonal le
 
 ## Isolated acceptance
 
-1. On fresh local data, record a private Score rehearsal (Conquest has no private mode) and a forced stop. Both slots must stay open, with no prize. Verify an ordinary player still cannot start a match.
+1. On fresh local data, record a private Score rehearsal and a forced stop. Both slots must stay open, with no prize. Verify an ordinary player still cannot start a match.
 2. Have the operator start the public Conquest using `ekoth start koth2 guild`. Confirm a single First Standard message plus the pinned guild name on Guilds / Lifetime. Check normal winner prizes separately; this title is not evidence they were paid.
 3. Repeat a guild match. Only the ordinary win and applicable normal rewards should change. Start a solo event and confirm its **First Victor** message and pin under Players / Lifetime without changing the guild slot. Check daily/weekly boards still show just period ranks.
 4. Reopen the same data on the isolated server. Both records should be visible with no rebroadcast. Check the journal with the read-only query below.

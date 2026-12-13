@@ -90,6 +90,7 @@ class WeeklyScheduleLoaderTest {
         assertThrows(IllegalArgumentException::class.java) { load() }
         cfg.set("reward-protection.enabled",true)
         cfg.set("match-resolution.enabled",true)
+        cfg.set("reward-protection.allow-unopposed-standard-wins",true)
         assertEquals("GUILD",load())
         cfg.set("schedule.blitz.rounds",1)
         assertThrows(IllegalArgumentException::class.java) { load() }

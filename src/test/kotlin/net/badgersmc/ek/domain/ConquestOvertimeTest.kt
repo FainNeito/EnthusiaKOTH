@@ -17,6 +17,20 @@ class ConquestOvertimeTest {
             overtimeEnabled = enabled
         }
 
+    @Test fun `presence ranks three and opens overtime only for tied positive leaders`() {
+        val e = event("capture").apply { presenceScoring = true }
+        assertNull(ConquestOvertime.open(e, zero))
+        e.setScore(a, 30.0)
+        e.setScore(b, 29.0)
+        e.setScore(c, 12.0)
+        e.setScore(TeamId(TeamMode.GUILD, UUID.randomUUID()), 5.0)
+        assertEquals(listOf(a to 30, b to 29, c to 12), e.standings())
+        assertNull(ConquestOvertime.open(e, zero))
+        e.setScore(b, 30.0)
+        val overtime = checkNotNull(ConquestOvertime.open(e, zero))
+        assertTrue(overtime.eligible(a) && overtime.eligible(b))
+        assertFalse(overtime.eligible(c))
+    }
     @Test fun `outright win, private matches, other modes and default off never enter sudden death`() {
         val result = event().apply { setScore(a, 5.5); setScore(b, 5.49) }
         assertNull(ConquestOvertime.open(result, zero))

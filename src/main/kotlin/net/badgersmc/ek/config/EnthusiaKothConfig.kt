@@ -30,6 +30,8 @@ data class EnthusiaKothConfig(
     val arenaBuild: ArenaBuildConfig = ArenaBuildConfig(),
     val serverFirstsEnabled: Boolean = false,
     val conquestOvertime: Boolean = false,
+    val presenceScoring: Boolean = false,
+    val guildPresence: Boolean = false,
     val matchResolution: Boolean = false,
 )
 

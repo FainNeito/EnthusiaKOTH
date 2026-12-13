@@ -46,7 +46,7 @@ class KothPlaceholderExpansion(
 
     private fun snapshot(event: KothEvent): ActivePlaceholderState {
         val controller = event.currentController
-        val timedScore = event.arena.family.lowercase(java.util.Locale.ROOT) in setOf("score", "moving", "conquest")
+        val timedScore = event.presenceScoring || event.arena.family.lowercase(java.util.Locale.ROOT) in setOf("score", "moving", "conquest")
         return ActivePlaceholderState(
             arenaId = event.arena.id,
             capper = kothService.capperName(event),

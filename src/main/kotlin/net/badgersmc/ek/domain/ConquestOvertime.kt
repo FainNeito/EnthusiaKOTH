@@ -19,15 +19,15 @@ internal class ConquestOvertime private constructor(
         private const val TICK_MILLIS = 50L
 
         fun open(event: KothEvent, now: Instant): ConquestOvertime? {
-            if (!event.overtimeEnabled || event.overtime != null || event.isPrivateTest ||
-                (event.resolution == null && !event.arena.family.equals("conquest", true)) || now < event.endsAt) return null
+            if (!event.overtimeEnabled || event.overtime != null || (event.isPrivateTest && !event.presenceScoring) ||
+                (!event.presenceScoring && event.resolution == null && !event.arena.family.equals("conquest", true)) || now < event.endsAt) return null
             val deadline = event.endsAt.plusSeconds(WINDOW_SECONDS)
             // A server stall cannot mint a fresh window, or announce a hold that cannot finish.
             if (now.plusSeconds(HOLD_SECONDS.toLong()) > deadline) return null
             val best = event.scores.values.maxOrNull() ?: 0.0
             if (!best.isFinite() || best < 0.0) return null
             val leaders = if (best > 0.0) event.scores.filterValues { it == best }.keys.toSet() else emptySet()
-            if (leaders.size == 1) return null
+            if (leaders.size == 1 || (event.presenceScoring && leaders.isEmpty())) return null
             return ConquestOvertime(deadline, leaders)
         }
     }

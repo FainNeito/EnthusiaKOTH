@@ -14,6 +14,15 @@ class RewardProtectionTest {
     private fun match(graph:Map<UUID,Set<UUID>> = mapOf(a.id to emptySet(),b.id to emptySet(),c.id to emptySet())) =
         ProtectedMatch(RewardProtectionConfig(enabled=true),TeamMode.GUILD,ProtectionRoster(graph,mapOf(player to setOf(a.id))))
 
+    @Test fun `shared seconds count once for each guild without inventing control changes`() {
+        val m = match()
+        val teams = listOf(a, b, c)
+        repeat(30) { m.observe(teams, null, false, teams) }
+        teams.forEach {
+            assertEquals(ContestEvidence(opposingScoreSeconds = 30, contestedSeconds = 30), m.evidence(it))
+            assertEquals(2, m.qualifyingOpponents(it).size)
+        }
+    }
     @Test fun `allied alt guilds cannot count as opponents or earn separate side credit`() {
         val m=match(mapOf(a.id to setOf(b.id),b.id to setOf(c.id),c.id to emptySet()))
         repeat(100) { m.observe(listOf(a,b,c),b,true) }

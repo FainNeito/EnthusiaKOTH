@@ -38,6 +38,13 @@ data class KothEvent(
     @Volatile var liveAnnounced: Boolean = false
     /** Regulation endsAt never moves. Active views include a single bounded tiebreak if one opens. */
     internal var overtimeEnabled: Boolean = false
+    internal var presenceScoring: Boolean = false
+    internal val guildScoring get() = teamMode == TeamMode.GUILD && !arena.ignoreFactions
+    internal val scoringLabel get() = if (guildScoring) "Guild KOTH" else "Solo KOTH"
+    internal val soloNames = ConcurrentHashMap<UUID, String>()
+    internal fun standings() = scores.entries.sortedWith(
+        compareByDescending<Map.Entry<TeamId, Double>> { it.value }.thenBy { it.key.id }
+    ).take(3).map { it.key to it.value.toInt() }
     internal var resolution: MatchResolution? = null
     @Volatile internal var overtime: ConquestOvertime? = null
     val effectiveEndsAt: Instant get() = overtime?.deadline ?: endsAt
