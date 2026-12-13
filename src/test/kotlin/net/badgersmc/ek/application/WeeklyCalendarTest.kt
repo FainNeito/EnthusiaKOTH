@@ -43,6 +43,39 @@ class WeeklyCalendarTest {
     ) = ScheduleService({ cfg }, koth, candidates, state, Clock.fixed(at, zone),
         { id, _ -> warnings.add(id) }, {}, { 10 }, { id, _ -> warnings.add("discord:$id") })
 
+    @Test fun seededModesMatchForwardReplayAcrossWeekendsAndRestarts() {
+        val seed = 94173021L
+        val calendar = weekly.copy(normalModeSeed = seed)
+        val cfg = base.copy(schedule = base.schedule.copy(weekly = calendar))
+        val history = mutableListOf<TeamMode>()
+        val days = (0L..365L).map { LocalDate.of(2026, 12, 13).plusDays(it) }
+        val reversed = days.reversed().associateWith { WeeklyCalendar.occurrences(cfg, it) }
+        for (day in days) {
+            val events = reversed.getValue(day)
+            assertEquals(WeeklyCalendar.occurrences(base, day).filter(::isSeries), events.filter(::isSeries))
+            for (event in events.filterNot(::isSeries)) {
+                val coin = java.util.SplittableRandom(seed xor event.instant.epochSecond).nextBoolean()
+                val expected = when (history.takeLast(2)) {
+                    listOf(TeamMode.SOLO, TeamMode.SOLO) -> TeamMode.GUILD
+                    listOf(TeamMode.GUILD, TeamMode.GUILD) -> TeamMode.SOLO
+                    else -> if (coin) TeamMode.SOLO else TeamMode.GUILD
+                }
+                assertEquals(expected, event.teamMode, event.instant.toString())
+                history.add(expected)
+            }
+        }
+        val first = service(normal.minusSeconds(1), cfg = cfg).previewUpcoming(cfg, loaded, 12)
+        assertEquals(setOf(TeamMode.SOLO, TeamMode.GUILD), first.map { it.teamMode }.toSet())
+        for (event in first.distinctBy { it.teamMode }) {
+            val koth = mockk<KothService>(relaxed = true) {
+                every { queueStart(any(), any(), any(), any(), any()) } returns true
+            }
+            val store = InMemoryScheduleStateStore()
+            repeat(2) { service(event.instant, store, koth, cfg = cfg).tick() }
+            verify(exactly = 1) { koth.queueStart(loaded.getValue("plain"), EventKind.SCHEDULED, event.instant, event.teamMode, event.id) }
+        }
+    }
+
     @Test fun firstWeekendDoesNotArmSaturdayOrSundayMorningOrUseDailyTimes() {
         val api = service(Instant.parse("2026-12-12T20:00:00Z"))
         assertTrue(api.occurrencesForDate(LocalDate.parse("2026-12-12")).isEmpty())

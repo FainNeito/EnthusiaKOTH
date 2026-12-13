@@ -22,6 +22,7 @@ import net.badgersmc.ek.domain.KothArena
 import net.badgersmc.ek.domain.LockState
 import net.badgersmc.ek.domain.PrivateJoinResult
 import net.badgersmc.ek.domain.PrivateTestAccess
+import net.badgersmc.ek.application.BlitzRound
 import net.badgersmc.ek.domain.TeamMode
 import net.badgersmc.ek.infrastructure.lumaguilds.LumaGuildsAdapter
 import net.badgersmc.ek.infrastructure.persistence.SqlStatsRepository
@@ -632,7 +633,11 @@ class KothCommand(
             val name = loaded[arenaId]?.name ?: if (staffIds) arenaId else "Arena to be announced"
             sender.sendMessage(lang.arenaMsg("command.schedule.entry", "name" to name.arenaComponent()))
             occurrences.forEach { occurrence ->
-                sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to occurrence.instant.atZone(zone).format(time)))
+                val slotTime = occurrence.instant.atZone(zone).format(time)
+                val label = if (cfg.schedule.weekly?.normalModeSeed != null && BlitzRound.parse(occurrence.id) == null) {
+                    "$slotTime · " + if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild"
+                } else slotTime
+                sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to label))
                 if (staffIds) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
             }
         }
