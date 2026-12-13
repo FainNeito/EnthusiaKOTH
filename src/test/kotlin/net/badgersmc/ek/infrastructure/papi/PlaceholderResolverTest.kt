@@ -126,6 +126,15 @@ class PlaceholderResolverTest {
         assertEquals("0", resolver.resolve(null, "hill_capture_progress"))
     }
 
+    @Test
+    fun `live timers round up to the deadline without adding time after it`() {
+        for ((millis, expected) in listOf(1L to "1s", 999L to "1s", 1000L to "1s", 1001L to "2s", 0L to "0s", -1L to "0s")) {
+            val timer = resolver(active = { ActivePlaceholderState("capture", null, now.plusMillis(millis)) })
+            assertEquals(expected, timer.resolve(player, "current_timeleft"))
+            assertEquals(expected, timer.resolve(player, "capture_timeleft"))
+        }
+    }
+
     private fun resolver(
         next: Pair<String, String>? = "moving" to "15m 0s",
         active: (UUID?) -> ActivePlaceholderState? = {

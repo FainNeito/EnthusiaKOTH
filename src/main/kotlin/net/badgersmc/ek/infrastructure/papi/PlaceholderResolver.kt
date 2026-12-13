@@ -2,6 +2,7 @@ package net.badgersmc.ek.infrastructure.papi
 
 import java.time.Clock
 import java.time.Instant
+import net.badgersmc.ek.domain.countdownSeconds
 import java.util.UUID
 import java.util.Locale
 import kotlin.math.ceil
@@ -39,7 +40,7 @@ class PlaceholderResolver(
             "is_active" -> return if (active != null) "True" else "False"
             "currentkoth", "current_koth" -> return active?.arenaId ?: "None"
             "current_capper", "currentcapper" -> return active?.capper ?: "None"
-            "current_timeleft", "currenttimeleft" -> return active?.let { formatTime(it.endsAt.epochSecond - clock.instant().epochSecond) } ?: "Not Active"
+            "current_timeleft", "currenttimeleft" -> return active?.let { formatTime(it.endsAt.countdownSeconds(clock.instant())) } ?: "Not Active"
             "current_name" -> return active?.formattedName ?: "None"
             "next_name" -> return nextEvent()?.first?.let(arenaName) ?: "None"
             "current_capture_progress", "current_capture_timeleft", "current_capture_secondsleft" ->
@@ -80,7 +81,7 @@ class PlaceholderResolver(
             else active?.takeIf { it.arenaId.equals(arena, true) }
         val suffix = params.substring(arena.length + 1).lowercase()
         return when (suffix) {
-            "timeleft" -> if (arenaActive != null) formatTime(arenaActive.endsAt.epochSecond - clock.instant().epochSecond) else "Not Active"
+            "timeleft" -> if (arenaActive != null) formatTime(arenaActive.endsAt.countdownSeconds(clock.instant())) else "Not Active"
             "capper" -> if (arenaActive != null) arenaActive.capper ?: "None" else "None"
             "wins" -> playerId?.let { arenaWins("solo:$it", arena).toString() } ?: "0"
             "name" -> arenaName(arena)

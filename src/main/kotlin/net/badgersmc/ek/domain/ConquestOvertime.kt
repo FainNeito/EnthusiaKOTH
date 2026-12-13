@@ -78,5 +78,5 @@ internal class ConquestOvertime private constructor(
         recheckRequested && heldSeconds == HOLD_SECONDS - 1 && since?.plusSeconds(HOLD_SECONDS.toLong()) == due
 
     fun remaining(now: Instant): Long =
-        (Duration.between(now, deadline).toMillis().coerceAtLeast(0) + 999) / 1000
+        deadline.countdownSeconds(now)
 }

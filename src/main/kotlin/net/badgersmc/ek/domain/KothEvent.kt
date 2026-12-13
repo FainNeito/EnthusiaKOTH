@@ -1,9 +1,17 @@
 package net.badgersmc.ek.domain
 
 import net.badgersmc.ek.application.PaymentReceipt
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+/** Display only. A positive fraction is the last visible second, not an expired match. */
+internal fun Instant.countdownSeconds(now: Instant): Long {
+    if (now >= this) return 0
+    val left = Duration.between(now, this)
+    return left.seconds + if (left.nano == 0) 0L else 1L
+}
 
 enum class PrivateTestAccess { OWNER_ONLY, PERMISSION_JOIN }
 
