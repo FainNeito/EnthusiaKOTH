@@ -205,7 +205,18 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
                 plugin.logger.severe(error.stackTraceToString())
             }
         },
-    ).also { it.init(); preparePioneer(it) }
+    ).also { stats ->
+        // Run before loading the win journal, lifetime honors and counters into memory.
+        runCatching {
+            net.badgersmc.ek.infrastructure.persistence.OpeningCredit.run(
+                dataSource, File(plugin.dataFolder, "first-standard-20261212.txt"), clock.instant()
+            )
+        }.onSuccess { applied ->
+            if (applied) plugin.logger.info("WinterFell opening win and First Standard corrected. No rewards replayed.")
+        }.onFailure { plugin.logger.severe("WinterFell First Standard correction failed: " + it.message) }
+        stats.init()
+        preparePioneer(stats)
+    }
 
     private fun preparePioneer(stats: SqlStatsRepository) {
         val weekly = config().schedule.weekly ?: return
