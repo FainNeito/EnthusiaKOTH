@@ -656,7 +656,11 @@ class KothCommand(
             sender.sendMessage(MenuStyle.hint("Blitz Pioneer  |  $kind: every round must be ranked."))
             sender.sendMessage(MenuStyle.text("Most rounds won. Ties go to the latest round win among tied leaders."))
         }
-        sender.sendMessage(lang.msg("command.blitz.summary",
+        if (cfg.presenceScoring) {
+            val start = first.format(DateTimeFormatter.ofPattern("EEEE HH:mm z", java.util.Locale.ENGLISH))
+            val length = formatTime(cfg.schedule.blitz.roundSeconds.toLong())
+            sender.sendMessage(MenuStyle.text("$start • ${rounds.size} rounds of $length • 1 point/s on the hill • No overtime"))
+        } else sender.sendMessage(lang.msg("command.blitz.summary",
             "day" to first.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH),
             "time" to first.format(DateTimeFormatter.ofPattern("HH:mm")), "zone" to zone.id,
             "rounds" to rounds.size.toString(), "length" to formatTime(cfg.schedule.blitz.roundSeconds.toLong()),
@@ -1104,11 +1108,12 @@ class KothCommand(
             player.sendMessage(lang.msg("private.error.arena_not_found", "koths" to arenas().keys.joinToString(", ")))
             return
         }
-        if (!KothService.supportsPrivateTesting(arena)) {
+        val settings = cfgLoader()
+        if (!KothService.supportsPrivateTesting(arena, settings.presenceScoring)) {
             player.sendMessage(lang.msg("private.error.conquest_unsupported"))
             return
         }
-        if (!kothService.startPrivateTest(arena, player.uniqueId, cfgLoader(), teamMode, access, quickTiming)) {
+        if (!kothService.startPrivateTest(arena, player.uniqueId, settings, teamMode, access, quickTiming)) {
             player.sendMessage(lang.msg(if (kothService.activeEvent != null) "private.error.already_active" else "private.error.locked"))
         }
     }

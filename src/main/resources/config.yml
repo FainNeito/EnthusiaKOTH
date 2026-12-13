@@ -1,5 +1,10 @@
 config-version: 8
 
+# One point per second for each player (solo) or represented guild (guild).
+# Tied leaders get 90s to hold alone for 10s. Blitz always ends within its slot.
+presence-scoring:
+  enabled: true
+
 # All public families. Preserves outright wins; ties get one 90s overtime, then an
 # objective decision. Blitz judges in its fixed slot. No arbitrary or unearned awards.
 # This supersedes conquest-overtime when enabled. Both switches freeze on activation.
@@ -18,6 +23,8 @@ reward-protection:
   # False lets a team that held the point unopposed still win and get its rewards,
   # and the win also counts for progression. True withholds unopposed wins.
   require-opposition: true
+  # Permit ordinary wins and payouts without opposition. Keep Blitz and rival-based challenges strict.
+  allow-unopposed-standard-wins: false
   minimum-opposition-seconds: 30
   minimum-account-age-days: 7
   minimum-playtime-minutes: 120

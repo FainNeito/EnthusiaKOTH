@@ -224,6 +224,25 @@ class ConquestOvertimeIntegrationTest {
         noPayout()
     }
 
+    @Test fun `solo presence finalists hold through an outsider and settle once`() {
+        cfg = cfg.copy(presenceScoring = true, conquestOvertime = false)
+        start(teamMode = TeamMode.SOLO)
+        sample(-2, alice, bob, cole)
+        sample(-1, alice, bob)
+        val frozen = event.scores.toMap()
+        assertEquals(listOf(2.0, 2.0, 1.0), frozen.values.sortedDescending())
+        sample(0, alice, bob)
+        assertNotNull(event.overtime)
+        for (second in 1L..10L) sample(second, alice, cole)
+        assertEquals(frozen, event.scores)
+        assertEquals(9, event.overtime?.heldSeconds)
+        sample(11, alice, cole)
+        assertNull(service.activeEvent)
+        val playerId = alice.uniqueId
+        verify(exactly = 1) { stats.recordWin(event.id, "solo:$playerId", arena.id, any()) }
+        verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
+    }
+
     @Test fun `solo points use the online player rather than guild membership or a guild payout`() {
         start(teamMode = TeamMode.SOLO)
         for (second in 0L..10L) sample(second, alice)
@@ -646,8 +665,10 @@ class ConquestOvertimeIntegrationTest {
         noPayout()
     }
 
-    @Test fun `confirmed repeat names the unranked winner but duplicate event cannot turn that into a credit`() {
-        earnedFinish()
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = [true, false])
+    fun `confirmed repeat names the unranked winner but duplicate event cannot turn that into a credit`(presence: Boolean) {
+        if (presence) cfg = cfg.copy(presenceScoring = true, matchResolution = false) else earnedFinish()
         val rules = RewardProtectionConfig(enabled = true, requireOpposition = true, minimumOppositionSeconds = 1,
             maximumRepeatedWins = 1)
         cfg = cfg.copy(rewardProtection = rules)

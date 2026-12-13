@@ -36,6 +36,8 @@ class ConfigLoader(private val plugin: JavaPlugin) {
         return EnthusiaKothConfig(
             configVersion = configVersion,
             conquestOvertime = boolean(config, "conquest-overtime.enabled", false),
+            presenceScoring = config.contains("presence-scoring.enabled", true) && config.getBoolean("presence-scoring.enabled"),
+            guildPresence = boolean(config, "guild-presence.enabled", false),
             matchResolution = boolean(config, "match-resolution.enabled", false),
             maxConcurrentEvents = integer(config, "events.max-concurrent", 1).coerceIn(1, 16),
             seasonStart = config.getString("leaderboards.season-start")?.takeIf { it.isNotBlank() },
@@ -79,6 +81,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             rewardProtection = net.badgersmc.ek.application.RewardProtectionConfig(
                 enabled = boolean(config, "reward-protection.enabled", false),
                 requireOpposition = boolean(config, "reward-protection.require-opposition", true),
+                allowUnopposedStandardWins = boolean(config, "reward-protection.allow-unopposed-standard-wins", false),
                 minimumOppositionSeconds = integer(config, "reward-protection.minimum-opposition-seconds", 30).coerceAtLeast(1),
                 minimumAccountAgeDays = integer(config, "reward-protection.minimum-account-age-days", 7).coerceAtLeast(0),
                 minimumPlaytimeMinutes = integer(config, "reward-protection.minimum-playtime-minutes", 120).coerceAtLeast(0),

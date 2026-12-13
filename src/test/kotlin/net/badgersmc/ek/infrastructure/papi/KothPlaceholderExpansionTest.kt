@@ -34,6 +34,10 @@ class KothPlaceholderExpansionTest {
         return KothPlaceholderExpansion(service, schedule, mockk<SqlStatsRepository>(relaxed = true),
             mockk<LumaGuildsAdapter>(relaxed = true), { mapOf("hill" to event.arena) }, Clock.fixed(now, ZoneOffset.UTC))
     }
+    @Test fun `timed presence has no early capture countdown`() {
+        val e = event().apply { presenceScoring = true }
+        assertEquals("N/A", expansion(e).onPlaceholderRequest(null, "current_capture_timeleft"))
+    }
     @Test fun `actual expansion formats RGB emojis resets and reads capture score`() {
         val e = event(); val papi = expansion(e)
         val name = papi.onPlaceholderRequest(null, "hill_name")!!
