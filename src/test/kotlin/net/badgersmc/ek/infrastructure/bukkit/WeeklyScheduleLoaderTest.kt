@@ -1,12 +1,30 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import net.badgersmc.ek.application.WeeklyCalendar
+import net.badgersmc.ek.config.EnthusiaKothConfig
+import net.badgersmc.ek.domain.TeamMode
 import org.bukkit.configuration.file.YamlConfiguration
+import java.time.LocalDate
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.ZoneId
 
 class WeeklyScheduleLoaderTest {
+    @Test fun winterFellRegularSlotsMixModesWithoutTriples() {
+        val input = profile().apply { set("schedule.weekly.normal-mode-seed", 94173021L) }
+        val cfg = EnthusiaKothConfig(
+            schedule = ScheduleConfigLoader.load(input, eastern),
+            arenas = ArenaConfigLoader.load(input))
+        val modes = (0L until 730L).flatMap { day ->
+            WeeklyCalendar.occurrences(cfg, LocalDate.of(2026, 12, 13).plusDays(day))
+        }.filter { it.arenaId == "plain" }.map { it.teamMode }
+        val solos = modes.count { it == TeamMode.SOLO }
+        println("Regular slots: $solos Solo, ${modes.size - solos} Guild. First two: ${modes.take(2)}")
+        assertTrue(solos.toDouble()/modes.size in 0.45..0.55, "solo count $solos of ${modes.size}")
+        assertTrue(modes.windowed(3).none { it.distinct().size == 1 })
+        assertTrue(modes.zipWithNext().any { it.first == it.second })
+    }
     private val eastern = ZoneId.of("America/New_York")
     private fun profile() = YamlConfiguration().apply {
         set("general.timezone", eastern.id)
@@ -23,6 +41,17 @@ class WeeklyScheduleLoaderTest {
         set("arenas.fast.family", "score")
         set("arenas.secret.family", "moving")
     }
+    @Test fun rejectInvalidSeedAndIncompatibleRotation() {
+        for ((path, value) in listOf(
+            "schedule.weekly.normal-mode-seed" to "unseeded",
+            "schedule.weekly.normal-arenas" to listOf("plain", "fast"),
+            "arenas.plain.ignore-factions" to true
+        )) {
+            val input = profile().apply { set("schedule.weekly.normal-mode-seed", 10); set(path, value) }
+            assertThrows(IllegalArgumentException::class.java) { ScheduleConfigLoader.load(input, eastern) }
+        }
+    }
+
     @Test fun legacyAndNewDefaultStayOff() {
         val default = YamlConfiguration.loadConfiguration(java.io.File("src/main/resources/config.yml"))
         for (cfg in listOf(default, YamlConfiguration())) {

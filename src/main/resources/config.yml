@@ -150,6 +150,8 @@ schedule:
     blitz-from: ""
     times: []
     normal-arenas: []
+    # Optional for one guild-capable Conquest arena. Keep this integer stable across restarts.
+    # normal-mode-seed: 94173021
     allow-moving: false
     # OFF keeps per-round selection. SOLO or GUILD fixes the whole series to that mode
     # and opts into one launch-scoped Blitz Pioneer. Review docs/blitz-pioneer.md first.

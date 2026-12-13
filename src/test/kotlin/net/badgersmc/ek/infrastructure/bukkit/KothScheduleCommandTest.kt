@@ -56,6 +56,18 @@ class KothScheduleCommandTest {
         }
     }
 
+    @Test fun winterFellShowsTheSelectedModeForEachRegularTime() {
+        val cfg = base.copy(schedule = base.schedule.copy(weekly = weekly.copy(normalModeSeed = 94173021L)))
+        val result = view(sunday.minusSeconds(60), cfg)
+        val slots = net.badgersmc.ek.application.WeeklyCalendar.occurrences(cfg, sunday.atZone(zone).toLocalDate())
+        assertEquals(2, slots.size)
+        for (slot in slots) {
+            val label = if (slot.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO) "Solo" else "Guild"
+            assertTrue("${slot.instant.atZone(zone).toLocalTime()} · $label" in result, result)
+        }
+        assertEquals(view(friday.minusSeconds(30)), view(friday.minusSeconds(30), cfg))
+    }
+
     @Test fun futureCutoverShowsTomorrowAndDoesNotInventTheManualOpener() {
         val result = view(Instant.parse("2026-12-12T06:00:00Z"))
         assertTrue("Sun, Dec 13 2026 at 1:00 PM EST" in result, result)

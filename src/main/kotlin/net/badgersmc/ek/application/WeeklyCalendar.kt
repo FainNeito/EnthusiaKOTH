@@ -46,12 +46,48 @@ internal object WeeklyCalendar {
                         val info = BlitzRound(date, index, time, round + 1, rounds, id)
                         PREFIX + BlitzRound.id(info, instant.toEpochMilli())
                     } else PREFIX + instant.toEpochMilli()
-                    val team = weekly.pioneerMode?.takeIf { series } ?: scheduledMode(id, arena.family, arena.ignoreFactions, date,
-                        if (series) round else index, if (series) "blitz:$time" else time.toString())
+                    val team = when {
+                        series -> weekly.pioneerMode ?: scheduledMode(id, arena.family, arena.ignoreFactions, date, round, "blitz:$time")
+                        weekly.normalModeSeed != null && !arena.ignoreFactions -> regularMode(schedule, date, index, weekly.normalModeSeed)
+                        else -> scheduledMode(id, arena.family, arena.ignoreFactions, date, index, time.toString())
+                    }
                     add(ScheduledOccurrence(key, id, instant, team))
                 }
             }
         }
+    }
+
+    /** Replay only the necessary regular slots. No state depends on preview order or uptime. */
+    private fun regularMode(schedule: ScheduleConfig, date: LocalDate, index: Int, seed: Long): TeamMode {
+        val weekly = checkNotNull(schedule.weekly)
+        val draws = mutableListOf<Boolean>()
+        var day = date
+        var slot = index
+        while (true) {
+            val wall = day.atTime(weekly.times[slot])
+            if (--slot < 0) {
+                slot = weekly.times.lastIndex
+                day = day.minusDays(1)
+            }
+            val offset = schedule.zone.rules.getValidOffsets(wall).firstOrNull() ?: continue
+            val instant = wall.toInstant(offset)
+            if (instant < weekly.normalFrom) break
+            if (isBlitz(schedule, instant)) continue
+            val draw = java.util.SplittableRandom(seed xor instant.epochSecond).nextBoolean()
+            draws.add(draw)
+            // Chronological X X Y X always ends in a single X, whatever preceded it.
+            // Stop here instead of replaying years of history for every preview.
+            val i = draws.lastIndex
+            if (i >= 3 && draw == draws[i-1] && draw != draws[i-2] && draw == draws[i-3]) break
+        }
+        var last = false
+        var streak = 0
+        for (draw in draws.asReversed()) {
+            val solo = if (streak == 2) !last else draw
+            streak = if (solo == last) streak + 1 else 1
+            last = solo
+        }
+        return if (last) TeamMode.SOLO else TeamMode.GUILD
     }
 
     private fun isBlitz(schedule: ScheduleConfig, instant: Instant): Boolean =

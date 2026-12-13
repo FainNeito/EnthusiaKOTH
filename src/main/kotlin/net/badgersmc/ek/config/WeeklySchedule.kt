@@ -13,6 +13,7 @@ data class WeeklySchedule(
     val allowMoving: Boolean = false,
     /** Null keeps the old per-round team selection and cannot award a series title. */
     val pioneerMode: TeamMode? = null,
+    val normalModeSeed: Long? = null,
 ) {
     fun permits(id: String, family: String) = allowMoving ||
         (!id.trim().equals("moving", true) && !family.trim().equals("moving", true))

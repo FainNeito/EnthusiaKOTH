@@ -1,5 +1,13 @@
 # Exclusive weekly KOTH calendar (off by default)
 
+## WinterFell regular modes
+
+Set `schedule.weekly.normal-mode-seed` to a stable integer such as `94173021` for a single regular Conquest arena with guilds enabled. Omit the key to retain the default Guild mode. The setting applies to regular weekly slots only. Blitz, manual starts and special events keep their own rules.
+
+Each regular slot gets a reproducible 50/50 draw. Two consecutive Solo or Guild slots force the next regular slot to use the other mode. Blitz weekends and missing spring clock hours do not consume draws. The cap counts scheduled slots, including missed or cancelled slots. It does not count games completed by players. Keep the calendar and seed unchanged to preserve announcements and pending matches across restarts. Changing either can change projected modes.
+
+The player schedule displays the chosen mode next to each regular time. Verify both modes on an isolated server before rollout.
+
 This opt-in calendar owns **automatic** starts only. It is not a deployment, a roster decision, or authorization to place or start an arena. Existing installations with no weekly section, or with weekly.enabled false, retain the additive daily and Blitz behavior and IDs.
 
 ## Calendar

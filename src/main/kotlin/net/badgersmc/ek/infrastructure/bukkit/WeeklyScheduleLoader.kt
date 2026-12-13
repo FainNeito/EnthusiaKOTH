@@ -49,8 +49,20 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
     }
     val moving = "$section.allow-moving"
     require(!config.contains(moving) || config.isBoolean(moving)) { "$moving must be true or false" }
-    val profile = WeeklySchedule(normal, blitz, times, entries("$section.normal-arenas"), config.getBoolean(moving))
+    val seedKey = "$section.normal-mode-seed"
+    val seed = config.get(seedKey)?.let {
+        require(it is Int || it is Long) { "$seedKey must be an integer" }
+        config.getLong(seedKey)
+    }
+    val profile = WeeklySchedule(normal, blitz, times, entries("$section.normal-arenas"), config.getBoolean(moving),
+        normalModeSeed = seed)
     val arenas = ArenaConfigLoader.load(config)
+    if (seed != null) {
+        val venue = profile.normalArenas.singleOrNull()?.let(arenas::get)
+        require(venue != null && !venue.ignoreFactions && venue.family.equals("conquest", true)) {
+            "$seedKey requires one regular Conquest arena with guilds enabled"
+        }
+    }
     val rotation = entries("schedule.blitz.arenas")
     (profile.normalArenas + rotation).forEach { id ->
         val arena = arenas[id]
