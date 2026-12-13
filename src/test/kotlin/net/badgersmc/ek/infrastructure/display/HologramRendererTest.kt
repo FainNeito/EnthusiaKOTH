@@ -41,6 +41,8 @@ class HologramRendererTest {
         val idle = text(HologramType.ARENA, arena = "capture")
         assertEquals(listOf("Capture", "Capture KOTH", "Next start: 18:12 (in 5m 0s)"), idle)
         val live = text(HologramType.ARENA, renderer(LiveArena("FainNoir", Instant.parse("2026-11-14T18:10:30Z"), 45.0)), "capture")
+        val finalTick = renderer(LiveArena(null, now.plusNanos(1), null))
+        assertTrue("Ends in: 1s" in text(HologramType.ARENA, finalTick, "capture"))
         assertTrue("Holding: FainNoir" in live, live.toString())
         assertTrue("■■■■□□□□□□ 45%" in live, live.toString())
         assertTrue("Ends in: 3m 30s" in live, live.toString())

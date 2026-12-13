@@ -8,6 +8,7 @@ import net.kyori.adventure.text.format.TextDecoration
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import net.badgersmc.ek.domain.countdownSeconds
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -58,7 +59,7 @@ class HologramRenderer(
             lines += Component.text("Live now", MenuStyle.GOLD)
             lines += MenuStyle.line("Holding", state.capper ?: "Nobody")
             state.capturePercent?.let { lines += Component.text(bar(it), MenuStyle.GOLD).append(Component.text(" ${it.toInt()}%", MenuStyle.CREAM)) }
-            lines += MenuStyle.line("Ends in", duration(Duration.between(clock.instant(), state.endsAt).seconds))
+            lines += MenuStyle.line("Ends in", duration(state.endsAt.countdownSeconds(clock.instant())))
         } else {
             val next = nextStart(id)
             lines += if (next == null) muted("Not scheduled") else MenuStyle.line("Next start", when_(next))

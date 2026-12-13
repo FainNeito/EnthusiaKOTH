@@ -50,3 +50,13 @@ The 30-client loopback test used 30 guilds, 480 attack attempts, 30 seconds requ
 The repeat cap correctly blocked Alpine's third win against prior rivals, but the original presence path discarded the precise refusal. The regression expected UNRANKED:REPEATED_OPPONENT and received null. After using the detailed reservation result, the same local guild won 38–33–33 and received the opponent-limit notice with no credit. A separate run with seven days and 120 minutes required excluded the fresh bots. Unit tests cover the exact eligible boundary.
 
 The final local build passed 777 tests with two skipped. The 31 Discord tests cover mock transport, role scope and message lifecycle. Production configuration and live delivery are separate checks.
+
+### Live countdown regression · December 12
+
+Keep the final second visible until the existing match deadline. Use the same rounded-up duration for the HUD, timed progress, event messages, holograms and placeholders. Preserve the actual cutoff, reward decisions and scoring cadence.
+
+Before the fix, the placeholder returned 0s with 1 ms left and Moving returned an empty progress bar with 100 ms left. Whole-second subtraction and truncation discarded fractional time. The shared countdown uses the full duration and returns zero at or after expiry. The boundary tests cover fractional and whole seconds, including a hologram just one nanosecond before expiry.
+
+Offline JDK 21 test and shadowJar passed with 778 tests passing and two skipped. The isolated build SHA-256 was A473F551983DE92995540065E6717E9EB751EF432B4D23C30CFD6B741C56695C. Review confirmed that deadline comparisons and payout code were unchanged.
+
+Three loopback clients each recorded all 108 regular countdown values across 24-second Conquest and Moving matches and two 30-second scheduled Blitz matches. Every sequence reached 1s without skipping, repeating or displaying 0s. Conquest went to overtime at 24–24, then Alpine held alone for ten seconds. Solo Blitz ended 30–14. Guild Blitz drew without overtime. Local only, no deployment.

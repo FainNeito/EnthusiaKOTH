@@ -34,6 +34,7 @@ import org.bukkit.entity.Player
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import net.badgersmc.ek.domain.countdownSeconds
 import java.util.UUID
 import java.util.concurrent.ThreadLocalRandom
 import kotlin.math.min
@@ -263,7 +264,7 @@ class KothService(
                 event.arena.family.equals("moving", ignoreCase = true) || event.arena.family.equals("score", true)
             ) {
                 val duration = event.arena.durationSeconds.coerceAtLeast(1).toDouble()
-                val remaining = Duration.between(now, event.endsAt).seconds.coerceAtLeast(0).toDouble()
+                val remaining = event.endsAt.countdownSeconds(now).toDouble()
                 return (remaining / duration).coerceIn(0.0, 1.0).toFloat()
             }
             val controller = event.currentController ?: return 0.0f
@@ -545,7 +546,7 @@ class KothService(
                         "koth.reminder",
                         "koth_name" to event.arena.name.arenaComponent(),
                         "capper" to (capperName(event) ?: "None"),
-                        "time_left" to formatTime(event.endsAt.epochSecond - now.epochSecond),
+                        "time_left" to formatTime(event.endsAt.countdownSeconds(now)),
                     ),
                     captureOnly = true,
                 )
@@ -626,7 +627,7 @@ class KothService(
         if (cfg.display.actionbar) showCaptureStatus(event, playersInZone,
             contested && (overtime != null || arena.family.lowercase() in setOf("score", "moving", "conquest") || arena.contestWhenMultipleCappers), cfg, sideOf)
         val timeLeft = if (overtime != null) "OVERTIME • " + formatTime(overtime.remaining(now))
-            else formatTime(event.endsAt.epochSecond - now.epochSecond)
+            else formatTime(event.endsAt.countdownSeconds(now))
         val recipients = eventRecipients(event)
         objectiveMarkerService.show(
             event,
@@ -1706,7 +1707,7 @@ class KothService(
         }
         val left = if (event.arena.family.equals("capture", true)) {
             (event.arena.captureSeconds - (controller?.let { event.scores[it] } ?: 0.0)).toLong().coerceAtLeast(0)
-        } else (event.endsAt.epochSecond - clock.instant().epochSecond).coerceAtLeast(0)
+        } else event.endsAt.countdownSeconds(clock.instant())
         val values = arrayOf("koth_name" to event.arena.name.arenaComponent(), "progress_bar" to progressBarText(event, cfg.progressBar),
             "time_left" to formatTime(left), "capper" to (capperName(event) ?: "Someone"))
         // This is feedback for the player standing on the point, not a broadcast, so the capture-region audience does not apply.
