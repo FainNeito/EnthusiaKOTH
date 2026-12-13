@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class LeaderboardArtTest {
+    @Test fun `Vibe and its single win stay together without custom row offsets`() {
+        val row = LeaderboardArt.row(Component.text("Vibe"), Component.text("1 win"))
+        fun text(c: Component): String = (c as? TextComponent)?.content().orEmpty() +
+            c.children().joinToString("") { text(it) }
+        assertEquals("Vibe  |  1 win", text(row))
+    }
+
     private fun spaces(component: Component): Int {
         val own = (component as? TextComponent)?.content().orEmpty().sumOf { c ->
             when (c.code) {
@@ -33,9 +40,15 @@ class LeaderboardArtTest {
         assertEquals(-TextWidth.of(heading), spaces(LeaderboardArt.banner(heading)))
     }
 
-    @Test fun `rows and buttons end exactly after their art`() {
-        // The left and right content plus every cursor move net out, so only the bar's own advance remains.
-        assertEquals(-(12 + 6), spaces(LeaderboardArt.row(Component.text("ab"), 12, Component.text("c"), 6, viewer = false)))
+    @Test fun `player and viewer rows add no cursor movement outside the badge`() {
+        for (label in listOf("Your rank ", "PlayerName123456")) {
+            val badge = LeaderboardArt.rank(12)
+            val row = LeaderboardArt.row(Component.text(label).append(badge), Component.text("125 wins"))
+            assertEquals(spaces(badge), spaces(row))
+        }
+    }
+
+    @Test fun `buttons end exactly after their art`() {
         // Labels are 3 px narrower than the art's advance: 4 px inside the button, so the client never scrolls them.
         assertEquals(-TextWidth.of("Previous") - 3, spaces(LeaderboardArt.button("Previous", LeaderboardArt.Button.DISABLED)))
         assertEquals(-TextWidth.of("Close") - 3, spaces(LeaderboardArt.button("Close", LeaderboardArt.Button.NORMAL, wide = true)))
