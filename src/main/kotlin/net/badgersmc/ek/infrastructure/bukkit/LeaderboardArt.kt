@@ -59,19 +59,10 @@ object LeaderboardArt {
 
     fun divider(): Component = glyph(DIVIDER)
 
-    private const val ROW = ''
-    private const val ROW_VIEWER = ''
-    const val ROW_ADVANCE = 241
-    private const val ROW_PADDING = 5
-
-    /** A website-style row bar: [left] from the left edge, [right] against the right edge. */
-    fun row(left: Component, leftWidth: Int, right: Component, rightWidth: Int, viewer: Boolean): Component {
-        val gap = ROW_ADVANCE - 2 * ROW_PADDING - leftWidth - rightWidth
-        return Component.text()
-            .append(glyph(if (viewer) ROW_VIEWER else ROW)).append(shift(-(ROW_ADVANCE - ROW_PADDING)))
-            .append(left).append(shift(gap)).append(right).append(shift(ROW_PADDING))
-            .build()
-    }
+    // Let the dialog centre a single inline group. Wide bitmap rows and negative
+    // advances can split names from their scores during client line breaking.
+    fun row(left: Component, score: Component): Component = Component.text()
+        .append(left).append(Component.text("  |  ", MenuStyle.MUTED)).append(score).build()
 
     /** Button looks: the standard crimson, gold for the view on screen, dimmed when there is nowhere to go. */
     enum class Button { NORMAL, SELECTED, DISABLED }
@@ -128,9 +119,6 @@ object LeaderboardArt {
         codes.forEach { code -> column.append(glyph(code.toChar())).append(shift(-PANEL_ADVANCE)) }
         return column.append(shift(PANEL_ADVANCE / 2)).build()
     }
-
-    /** Width of an inline player head object: an 8 px face and the 1 px gap after it. */
-    const val HEAD_ADVANCE = 9
 
     /** The website's rank box: gold, silver and bronze for the podium, crimson with a gold rim for the rest. */
     fun rank(rank: Int): Component {

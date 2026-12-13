@@ -7,7 +7,6 @@ import io.papermc.paper.registry.data.dialog.action.DialogAction
 import io.papermc.paper.registry.data.dialog.body.DialogBody
 import io.papermc.paper.registry.data.dialog.type.DialogType
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.JoinConfiguration
 import net.kyori.adventure.text.event.ClickCallback
 import net.kyori.adventure.text.format.TextDecoration
 import org.bukkit.entity.Player
@@ -127,18 +126,14 @@ class LeaderboardDialog(
         left.append(nameText)
         val score = Component.text(wins(row.wins), MenuStyle.GOLD)
         if (!themed) return left.append(Component.text("  ")).append(score).build()
-        // On the art the row reads like the website: rank, head and name on the left, wins against the right edge.
-        val leftWidth = LeaderboardArt.BADGE_ADVANCE + 4 + (if (face != null) LeaderboardArt.HEAD_ADVANCE + 4 else 0) +
-            TextWidth.of(row.name, bold = row.viewer)
-        return LeaderboardArt.row(left.build(), leftWidth, score, TextWidth.of(wins(row.wins)), row.viewer)
+        return LeaderboardArt.row(left.build(), score)
     }
 
     private fun yours(row: LeaderboardRow, themed: Boolean): Component {
         val label = Component.text("Your rank ", MenuStyle.CREAM)
         val score = Component.text(wins(row.wins), MenuStyle.GOLD)
         if (!themed) return label.append(rank(row.rank, false)).append(Component.text("  ")).append(score)
-        return LeaderboardArt.row(label.append(LeaderboardArt.rank(row.rank)), TextWidth.of("Your rank ") + LeaderboardArt.BADGE_ADVANCE,
-            score, TextWidth.of(wins(row.wins)), viewer = true)
+        return LeaderboardArt.row(label.append(LeaderboardArt.rank(row.rank)), score)
     }
 
     /**
@@ -171,12 +166,12 @@ class LeaderboardDialog(
 
     private companion object {
         const val WIDTH = 120
-        const val ROW_WIDTH = 244
         // Wide enough for the widest art (the 257 px panel) and no wider: a box wider than the screen at a large GUI
         // scale pushes the whole dialog off centre.
         const val LINE_WIDTH = 260
         // Measured on BUILD: from the end of the last body to the first row of buttons, and the button grid itself.
-        const val GAP_TO_BUTTONS = 8
+        // Dawn 26.3 places the final button 12 GUI pixels below the old panel edge.
+        const val GAP_TO_BUTTONS = 20
         const val BUTTON_HEIGHT = 20
         const val BUTTON_SPACING = 2
         val PERIODS = listOf("daily", "weekly", "season", "lifetime")
