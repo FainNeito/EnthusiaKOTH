@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
 class LeaderboardArtTest {
+    @Test fun `bottom trim fits inside Dawn's viewport on both lifetime boards`() {
+        val dialog = LeaderboardDialog(io.mockk.mockk(), { null }, { emptyList() }, { it }, { null })
+        // Measured from the first strip to the clipping edge in Dawn 26.3, in GUI pixels.
+        assertEquals(280, dialog.panelHeight(lineCount = 7, buttonRows = 4))
+        assertEquals(226, dialog.panelHeight(lineCount = 5, buttonRows = 4))
+    }
+
     @Test fun `Vibe and its single win stay together without custom row offsets`() {
         val row = LeaderboardArt.row(Component.text("Vibe"), Component.text("1 win"))
         fun text(c: Component): String = (c as? TextComponent)?.content().orEmpty() +
