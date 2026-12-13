@@ -169,9 +169,8 @@ class LeaderboardDialog(
         // Wide enough for the widest art (the 257 px panel) and no wider: a box wider than the screen at a large GUI
         // scale pushes the whole dialog off centre.
         const val LINE_WIDTH = 260
-        // Measured on BUILD: from the end of the last body to the first row of buttons, and the button grid itself.
-        // Dawn 26.3 places the final button 12 GUI pixels below the old panel edge.
-        const val GAP_TO_BUTTONS = 20
+        // Dawn 26.3 uses one body gap before the grid. A second gap clips the entire 10 px bottom strip.
+        const val GAP_TO_BUTTONS = 10
         const val BUTTON_HEIGHT = 20
         const val BUTTON_SPACING = 2
         val PERIODS = listOf("daily", "weekly", "season", "lifetime")
