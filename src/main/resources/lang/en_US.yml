@@ -147,6 +147,9 @@ private:
 
 koth:
   overtime:
+    rules: "<prefix><bold><color:#ffcf1f><mode></color></bold><color:#bfae98> • </color><color:#fff6e0>Each <unit> on the hill earns <color:#ffcf1f>1 point per second</color>, even when contested. Highest score wins. <tie> <color:#ff8f82>No invisibility on the hill.</color>"
+    rules_tied: "Tied leaders enter <color:#ffcf1f>overtime</color>."
+    rules_blitz: "No overtime in <color:#ffcf1f>Blitz</color>."
     title: "<bold><gradient:#ff4936:#ffcf1f>OVERTIME</gradient></bold>"
     subtitle: "<color:#ffcf1f><koth_name></color><color:#bfae98> • </color><color:#fff6e0>Hold the hill for <color:#ffcf1f><target>s"
     tied: "<prefix><color:#ff8f82>The clock has struck zero.</color> <color:#ffcf1f><koth_name></color><color:#fff6e0> stands unclaimed. <color:#ffcf1f>Tied leaders:</color> hold the hill alone for <color:#ffcf1f><target> seconds</color>. <color:#ff8f82><seconds> seconds remain."

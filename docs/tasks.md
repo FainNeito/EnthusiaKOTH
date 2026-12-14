@@ -72,3 +72,10 @@ Evidence: priorities-verification.md, arena-setup-verification.md, expansion-ver
 Use the 21-entry Rewards frame for challenges, claims, package choices and results. Keep the classic seven-button KOTH home, staff history and the permanent-choice confirmation. The body and callbacks share the same clamped page. Navigation must never select a package or substitute a different owner's claim.
 
 Verification: ProgressionLayoutTest checks the reserved slots. ProgressionPackagePagingTest enters through the claims command, turns pages, cancels and returns to the second page, then selects package 23 only at confirmation. ArenaStartAccessTest retains the classic home and staff-only routes. ProgressionMenuInteractionTest rechecks ownership, top inventory and permissions on the next tick. No new command, data migration or award.
+
+## KOTH opening rules and guild HUD · 2026-12-13
+
+From 88a1790, keep scoring and visibility rules unchanged. Use the configured prefix and bundled fallback for the opening announcement. Render colors and gradients before clipping standings to ten visible code points. Keep solo names literal and scope guild styles to labels.
+
+Two focused failures before implementation covered raw tag clipping and the missing rules template. Reviewed the HUD, sidebar, capture and overtime paths. Tested Guild, Solo, Blitz, Unicode clipping, RGB endpoints, action isolation and overtime labels. Offline JDK 21 Gradle test shadowJar passed (791 tests, 0 failures, 0 errors, 2 skipped). Confirmed bundled language file and PresenceHud in the shaded jar. No client visual check, staging or deployment.
+Review follow-up: plain ampersand and mixed section-code / MiniMessage regression failed before the label correction. Both focused test classes passed afterward (7 tests). The above 791-test run predates this follow-up. See PR CI for the final suite.

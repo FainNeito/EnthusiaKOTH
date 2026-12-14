@@ -34,16 +34,18 @@ class DisplayService(
                  progress: Float, audience: Collection<Player>, isPublic: Boolean,
                  settings: DisplayConfig = DisplayConfig(), event: KothEvent? = null, displayName: String = kothName,
                  standings: List<Pair<String, Int>> = emptyList()) {
+        val guild = event?.guildScoring == true
+        val holder = capper?.let { PresenceHud.teamLabel(it, guild) }
         val text = if (standings.isNotEmpty()) {
-            PresenceHud.standings(timeLeft, standings)
+            PresenceHud.standings(timeLeft, standings, guild)
         } else if (settings.bossbarTitle.isNotBlank()) net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(
             settings.bossbarTitle,
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("koth_name", displayName.arenaComponent()),
-            net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.unparsed("capper", capper ?: "None"),
+            net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("capper", holder ?: Component.text("None")),
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.unparsed("time", timeLeft),
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.unparsed("contested", if (contested) "Contested" else ""),
-        ) else if (capper != null) lang.arenaMsg("bossbar.format_with_capper", "koth_name" to displayName.arenaComponent(),
-            "capper" to capper, "contested" to if (contested) lang.msg("bossbar.contested") else Component.empty(), "time" to timeLeft)
+        ) else if (holder != null) lang.arenaMsg("bossbar.format_with_capper", "koth_name" to displayName.arenaComponent(),
+            "capper" to holder, "contested" to if (contested) lang.msg("bossbar.contested") else Component.empty(), "time" to timeLeft)
         else lang.arenaMsg("bossbar.format_no_capper", "koth_name" to displayName.arenaComponent(), "time" to timeLeft)
         val desired = audience.mapTo(mutableSetOf()) { it.uniqueId }
         if (settings.bossbar) {
@@ -80,17 +82,24 @@ class DisplayService(
             val objective = board.owned.getObjective("ekoth") ?: board.owned.registerNewObjective("ekoth", org.bukkit.scoreboard.Criteria.DUMMY, text).also { it.displaySlot = DisplaySlot.SIDEBAR }
             objective.displayName(if (standings.isEmpty()) text else Component.text("${event?.scoringLabel ?: "KOTH"} • $timeLeft"))
             if (standings.isNotEmpty()) {
-                val rows = standings.mapIndexed { index, (name, score) -> ("${index + 1}. $name") to score }.toMap()
+                val rows = standings.mapIndexed { index, entry -> "${index + 1}." to entry }.toMap()
                 board.owned.entries.filterNot(rows::containsKey).forEach(board.owned::resetScores)
-                rows.forEach { (row, score) ->
+                rows.forEach { (row, entry) ->
+                    val (name, score) = entry
                     val line = objective.getScore(row)
+                    val label = Component.text("$row ").append(PresenceHud.teamLabel(name, guild))
+                    if (line.customName() != label) line.customName(label)
                     if (!line.isScoreSet || line.score != score) line.score = score
                 }
                 return@forEach
             }
             board.owned.entries.toList().forEach(board.owned::resetScores)
             objective.getScore("${displayName.arenaLegacyText()}§r: $timeLeft").score = 2
-            objective.getScore("${capper ?: "None"}${if (contested) " (contested)" else ""}").score = 1
+            objective.getScore("holder").apply {
+                val label = holder ?: Component.text("None")
+                customName(if (contested) label.append(Component.text(" (contested)")) else label)
+                score = 1
+            }
         }
     }
 
