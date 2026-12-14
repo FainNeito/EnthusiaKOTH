@@ -1,6 +1,12 @@
 package net.badgersmc.ek.application
 
 import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.TextComponent
+import net.kyori.adventure.text.minimessage.MiniMessage
+import net.kyori.adventure.text.minimessage.tag.standard.StandardTags
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import net.badgersmc.ek.domain.ArenaName
+import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.text.format.TextDecoration.BOLD
 
@@ -11,7 +17,59 @@ internal object PresenceHud {
     private val ranks = listOf(gold, TextColor.color(0xd6e3ee), TextColor.color(0xf59956))
     private val divider = Component.text("  •  ", TextColor.color(0xbfae98))
 
-    fun standings(time: String, leaders: List<Pair<String, Int>>): Component {
+    private val guildStyles = MiniMessage.builder().tags(
+        net.kyori.adventure.text.minimessage.tag.resolver.TagResolver.resolver(
+            StandardTags.color(), StandardTags.gradient(), StandardTags.rainbow(),
+            StandardTags.decorations(), StandardTags.reset()
+        )
+    ).build()
+
+    private val legacyToken = Regex("(?i)§(?:#[0-9a-f]{6}|x(?:§[0-9a-f]){6}|[0-9a-fk-or])")
+    private val legacyTags = listOf("black", "dark_blue", "dark_green", "dark_aqua", "dark_red",
+        "dark_purple", "gold", "gray", "dark_gray", "blue", "green", "aqua", "red", "light_purple",
+        "yellow", "white").mapIndexed { index, color -> index.digitToChar(16).lowercaseChar() to "<reset><$color>" }.toMap() +
+        mapOf('k' to "<obfuscated>", 'l' to "<bold>", 'm' to "<strikethrough>",
+            'n' to "<underlined>", 'o' to "<italic>", 'r' to "<reset>")
+
+    fun teamLabel(raw: String, guild: Boolean): Component = when {
+        !guild -> Component.text(raw)
+        '<' !in raw -> raw.arenaComponent()
+        else -> {
+            // MiniMessage rejects section codes. Convert only recognized legacy tokens.
+            val markup = legacyToken.replace(ArenaName.legacy(raw)) { match ->
+                val code = match.value.drop(1).lowercase()
+                when (code.first()) {
+                    'x' -> "<reset><#" + code.drop(1).replace("§", "") + ">"
+                    '#' -> "<reset><$code>"
+                    else -> legacyTags.getValue(code.first())
+                }
+            }
+            try {
+                guildStyles.deserialize(markup)
+            } catch (_: IllegalArgumentException) {
+                Component.text(ArenaName.plain(raw))
+            }
+        }
+    }
+
+    // Clip rendered text, keeping nested colors and decorations on their original runs.
+    private fun compact(label: Component): Component {
+        val visible = PlainTextComponentSerializer.plainText().serialize(label)
+        if (visible.codePointCount(0, visible.length) <= 10) return label
+        var remaining = 9
+        fun clip(node: Component): Component {
+            val part = if (node is TextComponent) {
+                val text = node.content()
+                val count = minOf(remaining, text.codePointCount(0, text.length))
+                remaining -= count
+                node.content(text.substring(0, text.offsetByCodePoints(0, count)))
+            } else node
+            return part.children(node.children().mapNotNull { if (remaining > 0) clip(it) else null })
+        }
+        return Component.empty().append(clip(label)).append(Component.text("…"))
+    }
+
+    fun standings(time: String, leaders: List<Pair<String, Int>>, guild: Boolean = false): Component {
         val bar = Component.text()
         if (time.startsWith("OVERTIME • ")) {
             bar.append(Component.text("OVERTIME", coral, BOLD))
@@ -19,10 +77,9 @@ internal object PresenceHud {
         }
         bar.append(Component.text(time.removePrefix("OVERTIME • "), gold))
         leaders.take(ranks.size).forEachIndexed { i, (name, points) ->
-            val short = if (name.codePointCount(0, name.length) > 10)
-                name.substring(0, name.offsetByCodePoints(0, 9)) + "…" else name
+            val short = compact(teamLabel(name, guild))
             bar.append(divider).append(Component.text("#${i + 1}", ranks[i], BOLD))
-                .append(Component.text(" $short ", cream)).append(Component.text(points, gold))
+                .append(Component.text(" ", cream).append(short).appendSpace()).append(Component.text(points, gold))
         }
         return bar.build()
     }

@@ -426,10 +426,7 @@ class KothService(
         if (event.liveAnnounced) return
         event.liveAnnounced = true
         if (event.presenceScoring) {
-            val unit = if (event.guildScoring) "guild" else "player"
-            val tie = if (event.overtimeEnabled) "Tied leaders enter overtime." else "No overtime in Blitz."
-            sendEventMessage(event, net.kyori.adventure.text.Component.text(
-                "${event.scoringLabel} • Each $unit on the hill earns 1 point per second, even when contested. Highest score wins. $tie No invisibility on the hill."))
+            sendEventMessage(event, overtimeMessages.rules(event.guildScoring, event.overtimeEnabled))
         }
         sendEventMessage(
             event,
@@ -679,7 +676,7 @@ class KothService(
                 event,
                 lang.arenaMsg(
                     "koth.enter",
-                    "entered" to teamName(team),
+                    "entered" to PresenceHud.teamLabel(teamName(team), event.guildScoring),
                     "koth_name" to arena.name.arenaComponent(),
                     "captime" to formatTime(arena.captureSeconds.toLong()),
                 ),
@@ -697,7 +694,7 @@ class KothService(
             event,
             lang.arenaMsg(
                 "koth.leave",
-                "left" to teamName(controller),
+                "left" to PresenceHud.teamLabel(teamName(controller), event.guildScoring),
                 "koth_name" to event.arena.name.arenaComponent(),
                 "time_left" to formatTime(event.arena.captureSeconds.toLong()),
             ),
@@ -729,7 +726,7 @@ class KothService(
                 event,
                 lang.arenaMsg(
                     "koth.capping",
-                    "capping" to teamName(controller),
+                    "capping" to PresenceHud.teamLabel(teamName(controller), event.guildScoring),
                     "koth_name" to arena.name.arenaComponent(),
                     "time_left" to formatTime(secondsLeft.toLong()),
                 ),
@@ -924,10 +921,10 @@ class KothService(
                     sendEventMessage(
                         event,
                         when {
-                            decision != null -> overtimeMessages.judged(event.arena.name, finishName(event, winner), decision.reason)
-                            event.overtime != null -> overtimeMessages.victory(event.arena.name, finishName(event, winner))
+                            decision != null -> overtimeMessages.judged(event.arena.name, finishName(event, winner), decision.reason, event.guildScoring)
+                            event.overtime != null -> overtimeMessages.victory(event.arena.name, finishName(event, winner), event.guildScoring)
                             else -> lang.arenaMsg("koth.capture", "captured" to
-                                if (ledger != null || event.presenceScoring) finishName(event, winner) else teamName(winner),
+                                PresenceHud.teamLabel(if (ledger != null || event.presenceScoring) finishName(event, winner) else teamName(winner), event.guildScoring),
                                 "koth_name" to event.arena.name.arenaComponent())
                         },
                     )
@@ -973,9 +970,9 @@ class KothService(
                     val held = candidate?.takeIf { reason != null }
                     val message = when {
                         unranked -> overtimeMessages.unranked(event.arena.name, finishName(event, checkNotNull(candidate)),
-                            checkNotNull(reason))
+                            checkNotNull(reason), event.guildScoring)
                         held != null -> lang.arenaMsg(withheldMessage(reason!!),
-                            "captured" to if (event.overtime != null) overtimeTeamName(held) else teamName(held),
+                            "captured" to PresenceHud.teamLabel(if (event.overtime != null) overtimeTeamName(held) else teamName(held), event.guildScoring),
                             "koth_name" to event.arena.name.arenaComponent())
                         candidate == null && event.overtime != null -> overtimeMessages.timeout(event.arena.name)
                         else -> lang.arenaMsg("koth.no_winner", "koth_name" to event.arena.name.arenaComponent())
@@ -1692,7 +1689,7 @@ class KothService(
                                   sideOf: (Player) -> TeamId?) {
         event.overtime?.let { overtime ->
             if (playersInZone.isEmpty()) return
-            val message = overtimeMessages.action(overtime, overtime.remaining(clock.instant()), contested, capperName(event))
+            val message = overtimeMessages.action(overtime, overtime.remaining(clock.instant()), contested, capperName(event), event.guildScoring)
             playersInZone.filter(notificationsEnabled).forEach { it.sendActionBar(message) }
             return
         }
@@ -1709,7 +1706,7 @@ class KothService(
             (event.arena.captureSeconds - (controller?.let { event.scores[it] } ?: 0.0)).toLong().coerceAtLeast(0)
         } else event.endsAt.countdownSeconds(clock.instant())
         val values = arrayOf("koth_name" to event.arena.name.arenaComponent(), "progress_bar" to progressBarText(event, cfg.progressBar),
-            "time_left" to formatTime(left), "capper" to (capperName(event) ?: "Someone"))
+            "time_left" to formatTime(left), "capper" to PresenceHud.teamLabel(capperName(event) ?: "Someone", event.guildScoring))
         // This is feedback for the player standing on the point, not a broadcast, so the capture-region audience does not apply.
         playersInZone.filter { event.isPrivateTest || notificationsEnabled(it) }.forEach { player ->
             val key = when {
