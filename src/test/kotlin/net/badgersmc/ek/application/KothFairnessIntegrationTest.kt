@@ -150,6 +150,39 @@ class KothFairnessIntegrationTest {
         // Only the first two samples inspect effects. The vanished player is skipped before removal.
         verify(exactly = 2) { capper.activePotionEffects }
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = ["capture", "moving", "cancel", "milk", "replacement"])
+    fun `invisibility is suppressed until departure and never overwrites a new effect`(scenario: String) {
+        val s = service(presence = true)
+        val hill = sharedHill(if (scenario == "moving") "moving" else "capture")
+        val original = mockk<org.bukkit.potion.PotionEffect>()
+        val restored = mockk<org.bukkit.potion.PotionEffect>()
+        mockkStatic("net.badgersmc.ek.application.HillVisibilityKt")
+        every { original.duration } returns 240
+        every { original.withDuration(200) } returns restored
+        every { Bukkit.getCurrentTick() } returns 10
+        every { capper.removeHillInvisibility() } returns original
+        every { capper.hasInvisibility() } returns false
+        assertTrue(s.startEvent(hill, teamMode = TeamMode.SOLO))
+        s.tick()
+        verify(exactly = 1) { capper.removeHillInvisibility() }
+        every { capper.removeHillInvisibility() } returns null
+        every { Bukkit.getCurrentTick() } returns 30
+        s.tick()
+        verify(exactly = 0) { capper.addPotionEffect(any()) }
+        every { Bukkit.getCurrentTick() } returns 50
+        if (scenario == "milk") s.discardInvisibility(capper)
+        if (scenario == "replacement") every { capper.hasInvisibility() } returns true
+        if (scenario == "cancel") s.shutdown()
+        else {
+            every { capper.location } returns org.bukkit.Location(capper.world, 99.0, 80.0, 99.0)
+            s.tick()
+        }
+        s.tick()
+        val expected = if (scenario in listOf("milk", "replacement")) 0 else 1
+        verify(exactly = expected) { capper.addPotionEffect(restored) }
+    }
+
     private fun service(minimumTeams: Int = 0, mute: Boolean = false, localAudience: Boolean = false, presence: Boolean = false,
                         scheduled: KothArena? = null): KothService {
         val lang = mockk<LangService>(relaxed = true)

@@ -1,8 +1,6 @@
 package net.badgersmc.ek.infrastructure.restriction
 
 import net.badgersmc.ek.application.KothService
-import net.badgersmc.ek.application.subjectToHillVisibility
-import net.badgersmc.ek.domain.EventState
 import org.bukkit.event.entity.EntityPotionEffectEvent
 import net.badgersmc.ek.domain.KothEvent
 import net.badgersmc.ek.toComponent
@@ -37,17 +35,23 @@ class RestrictionListener(
     fun onPotion(event: EntityPotionEffectEvent) {
         val player = event.entity as? Player ?: return
         if (event.newEffect?.type?.key?.key != "invisibility" ||
-            event.cause == EntityPotionEffectEvent.Cause.PLUGIN || !player.subjectToHillVisibility()) return
-        val loc = player.location
-        if (events().any { match ->
-            if (!match.presenceScoring || !match.liveAnnounced || match.state != EventState.ACTIVE ||
-                !match.isParticipant(player.uniqueId)) return@any false
-            val zone = match.arena.zone
-            if (!match.arena.family.equals("moving", true)) return@any zone.contains(loc)
-            val point = match.movingPoint ?: return@any false
-            loc.world?.name == zone.worldName &&
-                KothService.isMovingCaptureEligible(zone, loc.x, loc.y, loc.z, point.first, point.third)
-        }) event.isCancelled = true
+            event.cause == EntityPotionEffectEvent.Cause.PLUGIN) return
+        if (kothService.onScoringHill(player)) event.isCancelled = true
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onMilk(event: org.bukkit.event.player.PlayerItemConsumeEvent) {
+        if (event.item.type == Material.MILK_BUCKET) kothService.discardInvisibility(event.player)
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    fun onDeath(event: org.bukkit.event.entity.PlayerDeathEvent) {
+        kothService.discardInvisibility(event.entity)
+    }
+
+    @EventHandler
+    fun onQuit(event: org.bukkit.event.player.PlayerQuitEvent) {
+        kothService.restoreInvisibility(event.player)
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
