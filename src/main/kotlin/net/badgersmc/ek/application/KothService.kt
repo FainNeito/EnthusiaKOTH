@@ -393,6 +393,7 @@ class KothService(
                 else -> Unit
             }
         }
+        restoreDepartedPlayers()
         processQueue()
     }
 
@@ -735,10 +736,44 @@ class KothService(
         }
     }
 
+    private val suppressed = HillInvisibility<org.bukkit.potion.PotionEffect>()
+
+    internal fun discardInvisibility(player: Player) = suppressed.discard(player.uniqueId)
+
+    internal fun restoreInvisibility(player: Player) {
+        val (original, remaining) = suppressed.take(player.uniqueId, Bukkit.getCurrentTick()) ?: return
+        if (!player.isDead && !player.hasInvisibility()) {
+            player.addPotionEffect(original.withDuration(remaining))
+        }
+    }
+
+    private fun restoreDepartedPlayers() {
+        for (id in suppressed.players()) {
+            val player = Bukkit.getPlayer(id)
+            if (player == null || player.isDead) suppressed.discard(id)
+            else if (!onScoringHill(player)) restoreInvisibility(player)
+        }
+    }
+
+    internal fun onScoringHill(player: Player): Boolean {
+        if (!player.subjectToHillVisibility()) return false
+        val loc = player.location
+        return allEvents().any { match ->
+            if (!match.presenceScoring || !match.liveAnnounced || match.state != EventState.ACTIVE ||
+                !match.isParticipant(player.uniqueId)) return@any false
+            val zone = match.arena.zone
+            if (!match.arena.family.equals("moving", true)) return@any zone.contains(loc)
+            val point = match.movingPoint ?: return@any false
+            loc.world?.name == zone.worldName &&
+                KothService.isMovingCaptureEligible(zone, loc.x, loc.y, loc.z, point.first, point.third)
+        }
+    }
+
     private fun visibleCompetitor(player: Player): Boolean {
         if (!player.subjectToHillVisibility()) return false
-        val invisibility = player.activePotionEffects.firstOrNull { it.type.key.key == "invisibility" }
-        if (invisibility != null) player.removePotionEffect(invisibility.type)
+        player.removeHillInvisibility()?.let { effect ->
+            suppressed.save(player.uniqueId, effect, effect.duration, Bukkit.getCurrentTick())
+        }
         return !player.isInvisible
     }
 
@@ -1030,6 +1065,7 @@ class KothService(
         event.clearScores()
         event.currentController = null
         events.remove(event.id)
+        restoreDepartedPlayers()
         discordLastUpdates.remove(event.id)
         reminderCounters.remove(event.arena.id)
         runCatching { eventTerminated(event.id) }
