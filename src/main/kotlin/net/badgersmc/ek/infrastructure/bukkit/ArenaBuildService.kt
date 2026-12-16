@@ -55,6 +55,11 @@ class ArenaBuildService(
     private val holding = mutableMapOf<String, BukkitTask>()
     /** Arenas staff have put into their built form with /ekoth build edit and not yet saved. */
     private val editing = mutableSetOf<String>()
+    private class Pending(val building: Boolean) {
+        val blocks = mutableListOf<BuildBlock>()
+        var task: BukkitTask? = null
+    }
+    private val pending = mutableMapOf<String, Pending>()
     private val parsed = mutableMapOf<String, BlockData>()
 
     /**
@@ -64,9 +69,8 @@ class ArenaBuildService(
     fun recover(only: Set<String>? = null) {
         store.journals().filter { only == null || it.arenaId in only }.forEach { build ->
             runCatching { restoreNow(build) }
-                .onSuccess { plugin.logger.warning("Restored the base form of arena '${build.arenaId}' after an interrupted KOTH (${build.blocks.size} blocks)") }
+                .onSuccess { complete -> if (complete) plugin.logger.warning("Restored the base form of arena '${build.arenaId}' after an interrupted KOTH (${build.blocks.size} blocks)") }
                 .onFailure { plugin.logger.severe("Could not restore arena '${build.arenaId}' after an interrupted KOTH: ${it.message}; its journal is kept for the next start") }
-                .onSuccess { store.endJournal(build.arenaId) }
         }
     }
 
@@ -114,6 +118,7 @@ class ArenaBuildService(
         holding.remove(arenaId)?.cancel()
         if (!cfg.enabled || arenaId in active) return 0
         finishTeardown(arenaId)
+        if (arenaId in pending) return 0
         val build = (if (layout != null) store.loadLayout(arenaId, layout) else store.loadBuild(arenaId))?.takeIf { it.blocks.isNotEmpty() } ?: return 0
         val world = Bukkit.getWorld(build.world) ?: return 0
         val arena = arenas()[arenaId]
@@ -127,10 +132,9 @@ class ArenaBuildService(
         state.task = plugin.server.scheduler.runTaskTimer(plugin, Runnable {
             if (tick >= batches.size) { state.task?.cancel(); state.task = null; return@Runnable }
             val batch = state.order.subList(state.placed, state.placed + batches[tick])
-            batch.forEach { block -> set(world, block, block.built); decorateIfBanner(arenaId, world, block) }
+            place(arenaId, world, batch, building = true)
             effects(world, batch, place = true)
             state.placed += batch.size
-            liftPlayers(world, batch)
             tick++
         }, 1L, 1L)
         return state.order.size
@@ -141,10 +145,10 @@ class ArenaBuildService(
         holding.remove(arenaId)?.cancel()
         val state = active.remove(arenaId) ?: return
         state.task?.cancel()
+        cancelPending(arenaId)
         val world = Bukkit.getWorld(state.build.world)
         if (instant || world == null || !plugin.isEnabled) {
             restoreNow(state.build)
-            store.endJournal(arenaId)
             return
         }
         val order = state.order.take(state.placed).reversed()
@@ -156,13 +160,13 @@ class ArenaBuildService(
             if (tick >= batches.size) {
                 // Everything the build could have touched goes back, including blocks it never reached.
                 restoreNow(state.build)
-                store.endJournal(arenaId)
                 tearingDown.remove(arenaId)
                 task.cancel()
                 return@Runnable
             }
             val batch = order.subList(done, done + batches[tick])
-            batch.forEach { block -> set(world, block, block.base) }
+            // The final full restore retries any blocked cells and owns the journal.
+            placeSafely(world, batch) { set(world, it, it.base) }
             effects(world, batch, place = false)
             done += batch.size
             tick++
@@ -174,7 +178,6 @@ class ArenaBuildService(
         val (build, task) = tearingDown.remove(arenaId) ?: return
         task.cancel()
         restoreNow(build)
-        store.endJournal(arenaId)
     }
 
     /** Puts every built arena back at once. Call on disable and before a reload. */
@@ -183,6 +186,8 @@ class ArenaBuildService(
         holding.clear()
         tearingDown.keys.toList().forEach(::finishTeardown)
         active.keys.toList().forEach { teardown(it, instant = true) }
+        // Incomplete restores remain journalled for recovery on the next enable.
+        pending.keys.toList().forEach(::cancelPending)
     }
 
     fun isBuilt(arenaId: String) = arenaId in active || arenaId in editing
@@ -193,7 +198,7 @@ class ArenaBuildService(
      */
     fun warmupSeconds(arenaId: String): Int {
         val cfg = settings()
-        if (!cfg.enabled || arenaId in active || arenaId in editing) return 0
+        if (!cfg.enabled || arenaId in pending || arenaId in active || arenaId in editing) return 0
         val build = store.loadBuild(arenaId)?.takeIf { it.blocks.isNotEmpty() } ?: return 0
         return if (Bukkit.getWorld(build.world) != null) cfg.buildSeconds + 1 else 0
     }
@@ -212,7 +217,7 @@ class ArenaBuildService(
     /** Saves the arena's region as it stands now as its base form. */
     fun recordBase(arenaId: String): Pair<Result, Int> {
         val arena = arenas()[arenaId] ?: return Result.NO_ARENA to 0
-        if (arenaBusy(arenaId) || arenaId in active) return Result.BUSY to 0
+        if (changing(arenaId) || arenaId in active) return Result.BUSY to 0
         val world = Bukkit.getWorld(arena.zone.worldName) ?: return Result.NO_WORLD to 0
         val box = scanBox(arena, world)
         val volume = box.volume()
@@ -237,7 +242,7 @@ class ArenaBuildService(
         if (arenaId !in arenas()) return Result.NO_ARENA to 0
         if (name != null && !ArenaLayouts.validName(name)) return Result.BAD_NAME to 0
         if (name != null && store.hasLayout(arenaId, name)) return Result.LAYOUT_EXISTS to 0
-        if (arenaBusy(arenaId)) return Result.BUSY to 0
+        if (changing(arenaId)) return Result.BUSY to 0
         val base = store.loadBase(arenaId) ?: return Result.NO_BASE to 0
         val world = Bukkit.getWorld(base.world) ?: return Result.NO_WORLD to 0
         val build = base.diff(arenaId) { x, y, z -> world.getBlockAt(x, y, z).blockData.asString }
@@ -245,25 +250,25 @@ class ArenaBuildService(
         active.remove(arenaId)?.task?.cancel()
         editing.remove(arenaId)
         if (name != null) store.saveLayout(build, name) else store.saveBuild(build)
+        store.startJournal(build)
         restoreNow(build)
-        store.endJournal(arenaId)
         return Result.DONE to build.blocks.size
     }
 
     /** Puts the recorded build in place at once, so staff can change it and record it again. */
     fun edit(arenaId: String): Pair<Result, Int> {
-        if (arenaBusy(arenaId) || arenaId in active) return Result.BUSY to 0
+        if (changing(arenaId) || arenaId in active) return Result.BUSY to 0
         val build = store.loadBuild(arenaId) ?: return Result.NO_BUILD to 0
         val world = Bukkit.getWorld(build.world) ?: return Result.NO_WORLD to 0
         store.startJournal(build)
         editing += arenaId
-        build.blocks.forEach { set(world, it, it.built); decorateIfBanner(arenaId, world, it) }
+        place(arenaId, world, build.blocks, building = true)
         return Result.DONE to build.blocks.size
     }
 
     /** Builds the arena (its active layout, or [layout]), then takes it down again after the preview time. */
     fun preview(arenaId: String, layout: String? = null): Pair<Result, Int> {
-        if (arenaBusy(arenaId) || arenaId in active || arenaId in editing) return Result.BUSY to 0
+        if (changing(arenaId) || arenaId in active || arenaId in editing) return Result.BUSY to 0
         if (layout != null && !store.hasLayout(arenaId, layout)) return Result.NO_LAYOUT to 0
         if (!store.hasBuild(arenaId)) return Result.NO_BUILD to 0
         val placed = build(arenaId, layout)
@@ -274,7 +279,7 @@ class ArenaBuildService(
     }
 
     fun clear(arenaId: String): Result {
-        if (arenaBusy(arenaId) || arenaId in active || arenaId in editing) return Result.BUSY
+        if (changing(arenaId) || arenaId in active || arenaId in editing) return Result.BUSY
         store.clear(arenaId)
         return Result.DONE
     }
@@ -307,7 +312,9 @@ class ArenaBuildService(
     fun rotation(arenaId: String): LayoutRotation = store.rotation(arenaId)
 
     /** While an arena is built, being edited or has a KOTH running or queued, its layouts can't be switched or renamed. */
-    private fun layoutsLocked(arenaId: String) = arenaBusy(arenaId) || arenaId in active || arenaId in editing
+    private fun changing(arenaId: String) = arenaBusy(arenaId) || arenaId in pending || arenaId in tearingDown
+
+    private fun layoutsLocked(arenaId: String) = changing(arenaId) || arenaId in active || arenaId in editing
 
     /** Makes [name] the layout the arena builds from its next KOTH, and puts the arena on a fixed rotation. */
     fun useLayout(arenaId: String, name: String): Result {
@@ -405,9 +412,46 @@ class ArenaBuildService(
             .onFailure { plugin.logger.warning("Arena '$arenaId' could not dress a banner: ${it.message}") }
     }
 
-    private fun restoreNow(build: ArenaBuild) {
+    private fun cancelPending(id: String) {
+        pending.remove(id)?.task?.cancel()
+    }
+
+    private fun place(id: String, world: World, batch: List<BuildBlock>, building: Boolean): Boolean {
+        fun apply(block: BuildBlock) {
+            set(world, block, if (building) block.built else block.base)
+            if (building) decorateIfBanner(id, world, block)
+        }
+        val blocked = placeSafely(world, batch, place = ::apply)
+        if (blocked.isEmpty()) return true
+        val queue = pending.getOrPut(id) {
+            plugin.logger.warning("Arena '$id' is waiting for players to clear blocked cells")
+            Pending(building)
+        }
+        check(queue.building == building)
+        queue.blocks.addAll(blocked)
+        if (queue.task == null && plugin.isEnabled) {
+            queue.task = plugin.server.scheduler.runTaskTimer(plugin, Runnable {
+                if (Bukkit.getWorld(world.name) != world) {
+                    cancelPending(id)
+                    return@Runnable
+                }
+                val remaining = placeSafely(world, queue.blocks, retry = true, place = ::apply)
+                queue.blocks.clear()
+                queue.blocks.addAll(remaining)
+                if (remaining.isEmpty()) {
+                    cancelPending(id)
+                    if (!building) store.endJournal(id)
+                }
+            }, 20L, 20L)
+        }
+        return false
+    }
+
+    private fun restoreNow(build: ArenaBuild): Boolean {
         val world = Bukkit.getWorld(build.world) ?: error("world '${build.world}' is not loaded")
-        build.blocks.forEach { set(world, it, it.base) }
+        val complete = place(build.arenaId, world, build.blocks, building = false)
+        if (complete) store.endJournal(build.arenaId)
+        return complete
     }
 
     /** A couple of block sounds and a puff of the block's own dust each tick, so the arena audibly assembles. */
@@ -421,22 +465,6 @@ class ArenaBuildService(
             val sound = if (place) shown.soundGroup.placeSound else dust.soundGroup.breakSound
             world.playSound(at, sound, 0.55f, 0.9f + (block.y % 3) * 0.08f)
             if (!dust.material.isAir) world.spawnParticle(Particle.BLOCK, at, 6, 0.3, 0.3, 0.3, 0.0, dust)
-        }
-    }
-
-    /** A block that rises into a player lifts them on top of it rather than trapping them. */
-    private fun liftPlayers(world: World, batch: List<BuildBlock>) {
-        if (batch.isEmpty()) return
-        val cells = batch.filter { data(it.built).material.isSolid }.map { Triple(it.x, it.y, it.z) }.toSet()
-        if (cells.isEmpty()) return
-        world.players.forEach { player ->
-            val at = player.location
-            val feet = Triple(at.blockX, at.blockY, at.blockZ)
-            val head = Triple(at.blockX, at.blockY + 1, at.blockZ)
-            if (feet !in cells && head !in cells) return@forEach
-            var y = at.blockY
-            while (y < at.blockY + 12 && (world.getBlockAt(at.blockX, y, at.blockZ).type.isSolid || world.getBlockAt(at.blockX, y + 1, at.blockZ).type.isSolid)) y++
-            player.teleport(at.clone().apply { this.y = y.toDouble() })
         }
     }
 }
