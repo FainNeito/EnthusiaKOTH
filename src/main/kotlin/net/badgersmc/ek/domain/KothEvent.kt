@@ -48,7 +48,11 @@ data class KothEvent(
     internal var overtimeEnabled: Boolean = false
     internal var presenceScoring: Boolean = false
     internal val guildScoring get() = teamMode == TeamMode.GUILD && !arena.ignoreFactions
-    internal val scoringLabel get() = if (guildScoring) "Guild KOTH" else "Solo KOTH"
+    internal val scoringLabel get() = when {
+        arena.teamObjective -> if (guildScoring) "Guild Conquest" else "Solo Capture"
+        guildScoring -> "Guild KOTH"
+        else -> "Solo KOTH"
+    }
     internal val soloNames = ConcurrentHashMap<UUID, String>()
     internal fun standings() = scores.entries.sortedWith(
         compareByDescending<Map.Entry<TeamId, Double>> { it.value }.thenBy { it.key.id }
@@ -113,6 +117,7 @@ data class KothArena(
     val keepExperience: Boolean = true,
     val rewardFamily: String? = null,
     val displayName: String? = null,
+    val teamObjective: Boolean = false,
 ) {
     val name: String get() = ArenaName.resolve(id, displayName)
 }

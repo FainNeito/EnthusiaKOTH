@@ -43,6 +43,16 @@ class WeeklyCalendarTest {
     ) = ScheduleService({ cfg }, koth, candidates, state, Clock.fixed(at, zone),
         { id, _ -> warnings.add(id) }, {}, { 10 }, { id, _ -> warnings.add("discord:$id") })
 
+    @Test fun regularWinterfellSlotsAlternateWithoutChangingBlitzOrSeededDraws() {
+        val schedule = base.schedule.copy(weekly=weekly.copy(times=listOf(LocalTime.of(13,0),LocalTime.of(15,0))))
+        val cfg = base.copy(schedule=schedule,teamObjectives=true)
+        val normalDay=rows("2026-12-15",cfg)
+        assertEquals(listOf(TeamMode.SOLO,TeamMode.GUILD),normalDay.map { it.teamMode })
+        assertEquals(rows("2026-12-19",cfg.copy(teamObjectives=false)),rows("2026-12-19",cfg))
+        val seeded=base.copy(schedule=base.schedule.copy(weekly=weekly.copy(normalModeSeed=42L)))
+        assertEquals(rows("2026-12-15",seeded),rows("2026-12-15",seeded.copy(teamObjectives=true)))
+    }
+
     @Test fun seededModesMatchForwardReplayAcrossWeekendsAndRestarts() {
         val seed = 94173021L
         val calendar = weekly.copy(normalModeSeed = seed)

@@ -6,6 +6,8 @@ enabled: false
 # Requires verified reward protection, public KOTH matches and matching EnthusiaTags collection.
 # Do not activate on the manually started opener. See docs/cosmetic-track.md.
 cosmetic-track: false
+# Requires cosmetic-track. Separate Solo and Guild milestones, vanilla prizes and one victory roll.
+split-vanilla-rewards: false
 # DISTINCT keeps the existing 1/2/3-hill rules. SHARED pools protected public
 # wins across any eligible arena (one hill suffices). No change to other gates.
 # Applies only to the optional cosmetic track; no grants on reload or opt-in.

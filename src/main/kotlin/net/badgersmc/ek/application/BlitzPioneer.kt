@@ -70,14 +70,18 @@ internal class OfficialBlitzRound private constructor(
             }
             val slot = plan[round.round - 1]
             val arena = cfg.arenas.getValue(slot.arenaId)
+            val expectedFamily = if (cfg.teamObjectives && arena.family.lowercase() in setOf("capture","conquest"))
+                if (mode == TeamMode.GUILD) "conquest" else "capture"
+            else arena.family
             if (slot.id != event.occurrenceId || slot.arenaId != event.arena.id ||
-                !arena.family.equals(event.arena.family, true) || arena.ignoreFactions != event.arena.ignoreFactions ||
+                !expectedFamily.equals(event.arena.family, true) || arena.ignoreFactions != event.arena.ignoreFactions ||
                 !WeeklyCalendar.admits(cfg, slot, event.startsAt) || event.liveAt < event.startsAt ||
                 event.liveAt >= event.endsAt || event.endsAt != slot.instant.plusSeconds(blitz.roundSeconds.toLong())
             ) return null
             // A reload cannot combine different rosters, rules, physical centers or lengths into a single result.
             val text = buildString {
                 appendLine("v1/$mode/${cfg.schedule.zone}/${blitz.roundSeconds}/${blitz.captureSeconds}/${blitz.breakSeconds}")
+                if (cfg.teamObjectives) appendLine("team-objectives-v1")
                 appendLine(protection)
                 appendLine(cfg.fairness)
                 for (entry in plan) {

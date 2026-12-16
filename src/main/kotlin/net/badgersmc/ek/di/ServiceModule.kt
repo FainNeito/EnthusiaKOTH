@@ -564,6 +564,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         progressionStore,progressionSettings,progressionClaims,kothService,::config,::arenas,worldGuardRegionService,lumaGuildsAdapter,plugin,
         scheduledHills = scheduleService::upcomingRewardArenas,
     ).also {
+        it.bindGuildEffects()
         plugin.server.pluginManager.registerEvents(it,plugin)
         plugin.server.servicesManager.register(net.badgersmc.ek.api.KothRewardsMenuV1::class.java,it,plugin,org.bukkit.plugin.ServicePriority.Normal)
         plugin.server.scheduler.runTaskTimer(plugin,Runnable { runCatching { progressionClaims.dispatchGuildClaims() }

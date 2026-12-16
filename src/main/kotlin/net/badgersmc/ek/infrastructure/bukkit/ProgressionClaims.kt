@@ -1,6 +1,11 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import net.badgersmc.ek.application.CosmeticTrack
+import net.badgersmc.ek.application.SummitRewards
+import org.bukkit.Material
+import org.bukkit.inventory.ItemStack
+import org.bukkit.inventory.meta.EnchantmentStorageMeta
+import org.bukkit.enchantments.Enchantment
 import net.badgersmc.ek.application.PlayerEconomy
 import net.badgersmc.ek.application.ProgressionClaim
 import net.badgersmc.ek.application.LegacyCrownClaimPolicy
@@ -48,12 +53,54 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
                     store.transition(claim.id,player,"REVIEW","PAID"); "Currency paid."
                 } else "Payout uncertain or rejected; staff reconciliation required."
             }
+            SummitRewards.KIND -> deliverItems(claim)
             "LORE" -> queueLore(claim)
             "TAG", CosmeticTrack.CLAIM_KIND -> queueTag(claim)
             "CHOICE" -> "Choose a package in /ekoth claims."
             else -> "Staff-managed claim."
         }
     }
+    private fun deliverItems(claim: ProgressionClaim): String {
+        check(Bukkit.isPrimaryThread())
+        val player = Bukkit.getPlayer(claim.player) ?: return "Reconnect to claim items."
+        val items = SummitRewards.contents(claim.value).flatMap { prize ->
+            val book = when (prize.item) {
+                "WIND_BURST" -> Enchantment.WIND_BURST
+                "SWIFT_SNEAK" -> Enchantment.SWIFT_SNEAK
+                else -> null
+            }
+            if (book != null) List(prize.count) {
+                ItemStack(Material.ENCHANTED_BOOK).apply {
+                    val meta = itemMeta as EnchantmentStorageMeta
+                    check(meta.addStoredEnchant(book,3,false))
+                    itemMeta = meta
+                }
+            } else {
+                val type = Material.valueOf(prize.item)
+                (0 until prize.count step type.maxStackSize).map { start ->
+                    ItemStack(type, minOf(prize.count-start,type.maxStackSize))
+                }
+            }
+        }
+        if (items.isEmpty()) return "Unknown reward. Claim retained."
+        val inventory = player.inventory
+        val contents = inventory.storageContents
+        val slots = contents.indices.filter { contents[it]?.type?.isAir != false }
+        if (slots.size < items.size) return "Make room for ${items.size} empty inventory slots. Claim retained."
+        items.forEachIndexed { i,item -> contents[slots[i]]=item }
+        if (!store.transition(claim.id,claim.player,"PENDING","REVIEW","Reserved before inventory delivery"))
+            return "Claim already reserved."
+        return runCatching {
+            inventory.storageContents=contents
+            player.saveData()
+            check(store.transition(claim.id,claim.player,"REVIEW","GRANTED"))
+            "Items delivered."
+        }.getOrElse {
+            plugin.logger.severe("Item claim ${claim.id} requires manual review: ${it.message}")
+            "Delivery uncertain. Staff review required."
+        }
+    }
+
     private fun queueLore(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(LoreItemsServiceV1::class.java) }.getOrNull() ?: return "LoreItems unavailable; claim retained."
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."
@@ -73,7 +120,7 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     private fun queueTag(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull() ?: return "Tags unavailable; claim retained."
         if (c.kind == CosmeticTrack.CLAIM_KIND &&
-            (CosmeticTrack.describes(c) == null || !completeBundle(service,c.value))) {
+            (!SummitRewards.validTag(c) && CosmeticTrack.describes(c) == null || !completeBundle(service,c.value))) {
             return "KOTH collection unavailable; claim retained."
         }
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."

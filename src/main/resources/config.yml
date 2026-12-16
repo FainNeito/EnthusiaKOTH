@@ -1,5 +1,10 @@
 config-version: 8
 
+# Public Capture and Conquest hills use Solo Capture and Guild Conquest when enabled.
+# Overrides presence scoring on those hills.
+team-objectives:
+  enabled: false
+
 # One point per second for each player (solo) or represented guild (guild).
 # Tied leaders get 90s to hold alone for 10s. Blitz always ends within its slot.
 presence-scoring:

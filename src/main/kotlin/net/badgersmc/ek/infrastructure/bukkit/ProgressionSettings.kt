@@ -49,7 +49,9 @@ class ProgressionSettings(private val plugin: JavaPlugin) {
                 else runCatching {
                     val scope = y.get("cosmetic-arena-scope", "DISTINCT")
                     require(scope is String) { "Expected DISTINCT or SHARED for cosmetic-arena-scope" }
-                    CosmeticTrack.optIn(base, CosmeticTrack.ArenaScope.valueOf(scope.trim().uppercase()))
+                    CosmeticTrack.optIn(base, CosmeticTrack.ArenaScope.valueOf(scope.trim().uppercase())).let {
+                        if (y.getBoolean("split-vanilla-rewards", false)) net.badgersmc.ek.application.SummitRewards.enable(it) else it
+                    }
                 }.getOrElse {
                     plugin.logger.severe("KOTH cosmetic track disabled; keeping existing payout mode: " + it.message)
                     base

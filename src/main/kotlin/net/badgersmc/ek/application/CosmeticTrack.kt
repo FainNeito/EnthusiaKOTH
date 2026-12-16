@@ -47,8 +47,8 @@ object CosmeticTrack {
 
     internal fun validate(policy: ProgressionPolicy) {
         require(policy.enabled && policy.poolCents == 0L && policy.packageUnits == 0 &&
-            policy.packages.isEmpty() && policy.guildXpCommand.isBlank() && policy.releaseChallenges == requirements(policy.cosmeticArenaScope)) {
-            "Cosmetic track must contain only the three approved tag grants"
+            policy.packages.isEmpty() && policy.guildXpCommand.isBlank() && policy.releaseChallenges == requirements(policy.cosmeticArenaScope) + (if (SummitRewards.active(policy)) SummitRewards.extra else emptyList())) {
+            "Cosmetic track must contain only the approved milestone definitions"
         }
         require(policy.minimumScoringSeconds >= 120 && policy.minimumOppositionSeconds >= 120) {
             "Cosmetic track requires at least 120s of individual scoring and independent opposition"

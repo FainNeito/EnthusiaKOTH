@@ -16,6 +16,85 @@ class ProgressionPersistenceTest {
     private fun rule()=ChallengeRule("blade",1,1,1,1,120,"conqueror","signed_blade",true)
     private fun policy()=ProgressionPolicy(enabled=true,poolCents=101,challenges=listOf(rule()))
 
+    @Test fun splitRewardsAreIndependentAndReplaySafe() {
+        val ds=source()
+        val cfg=SummitRewards.enable(CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED))
+        val store=SqlProgressionStore(ds){ cfg }.apply { init() }
+        val p=UUID.randomUUID()
+        val q=UUID.randomUUID()
+        val guild=cosmeticMatch(p,0).let { it.copy(contributions=it.contributions+MatchContribution(q,"guild:win",240,true)) }
+        accept(ds,guild)
+        repeat(2){store.complete(guild)}
+        assertEquals(1,(store.claims(p)+store.claims(q)).count { it.kind=="VANILLA" && it.id.startsWith("event:") })
+        for (id in listOf(p,q)) {
+            assertEquals(setOf("united","koth_united"),store.claims(id).filter { it.id.startsWith("challenge:") }.map { it.value }.toSet())
+            assertEquals(0,store.progress(id)!!["first_ascent"])
+        }
+        val side="solo:$p"
+        val solo=cosmeticMatch(p,1).copy(winner=side,winnerSide=setOf(side),contributions=listOf(MatchContribution(p,side,432,true)))
+        accept(ds,solo)
+        repeat(2){store.complete(solo)}
+        assertEquals(1,store.claims(p).count { it.value=="first_ascent" })
+        assertEquals(8,store.claims(p).size+store.claims(q).size)
+        val excluded=setOf("ELYTRA","DRAGON_EGG","NETHERITE_BLOCK")
+        val keys=SummitRewards.milestones.keys+(0..99).map(SummitRewards::roll)
+        for(key in keys) {
+            val prizes=SummitRewards.contents(key)
+            assertTrue(prizes.isNotEmpty() && prizes.all { it.item !in excluded && it.count > 0 })
+        }
+        assertEquals(12,cfg.releaseChallenges.size)
+        assertEquals(listOf(25,20,15,12,10,8,5,3,2), (0..99).groupingBy { SummitRewards.roll(it) }.eachCount().values.toList())
+    }
+
+    @Test fun allSummitMilestonesAwardOnceAndPrivateMatchesGiveNothing() {
+        val ds=source()
+        val cfg=SummitRewards.enable(CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED))
+        val store=SqlProgressionStore(ds){cfg}.apply { init() }
+        val player=UUID.randomUUID()
+        val guild=UUID.randomUUID()
+        val privateMatch=cosmeticMatch(player,0).copy(source="PRIVATE")
+        accept(ds,privateMatch)
+        store.complete(privateMatch)
+        assertTrue(store.claims(player).isEmpty())
+        var celebrations=0
+        store.onGuildVictory={ id,_,announce,owners ->
+            if(id==guild && announce && player in owners) celebrations++
+        }
+        for(side in listOf("solo:$player","guild:$guild")) {
+            for(index in 0..200) {
+                val match=cosmeticMatch(player,index).copy(winner=side,winnerSide=setOf(side),
+                    contributions=listOf(MatchContribution(player,side,432,true)))
+                accept(ds,match)
+                store.complete(match)
+                if(index==199 && side.startsWith("guild:")) {
+                    for(id in listOf("united","dynasty")) {
+                        assertTrue(store.transition("challenge:$id:$player:tag",player,"PENDING","GRANTED"))
+                    }
+                }
+                if(index==200) store.complete(match)
+            }
+        }
+        assertEquals(1,celebrations)
+        assertEquals(List(12){100},store.progress(player)!!.values.toList())
+        ds.connection.use { c ->
+            c.createStatement().use { st ->
+                st.executeQuery("SELECT kind,value,id FROM koth_claims").use { r ->
+                    val items=mutableListOf<String>()
+                    val tags=mutableListOf<String>()
+                    var rolls=0
+                    while(r.next()) when {
+                        r.getString(3).startsWith("event:") -> rolls++
+                        r.getString(1)=="VANILLA" -> items.add(r.getString(2))
+                        else -> tags.add(r.getString(2))
+                    }
+                    assertEquals(402,rolls)
+                    assertEquals(SummitRewards.milestones.keys.sorted(),items.sorted())
+                    assertEquals(cfg.releaseChallenges.map { it.tag }.sorted(),tags.sorted())
+                }
+            }
+        }
+    }
+
     private fun cosmeticMatch(player: UUID, index: Int): VerifiedMatch {
         val arena = "summit" + index % 3
         return match(player).copy(winner="guild:win", winnerSide=setOf("guild:win"),

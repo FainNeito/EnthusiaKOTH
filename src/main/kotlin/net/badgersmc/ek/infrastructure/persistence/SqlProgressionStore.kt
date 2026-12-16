@@ -43,12 +43,17 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         s.execute("CREATE TABLE IF NOT EXISTS koth_claim_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT,claim TEXT,actor TEXT,at INTEGER,action TEXT,reason TEXT)")
     }; SqlMatchIntegrity.init(c) }
 
+    internal var onGuildVictory: ((UUID,String,Boolean,Set<UUID>)->Unit)? = null
+
     override fun complete(match: VerifiedMatch) = complete(match, policy())
 
     override fun complete(match: VerifiedMatch, frozenPolicy: ProgressionPolicy) {
         require(match.contributions.size <= 2048 && match.opponents.size <= 2048)
         val cfg = frozenPolicy.also { it.validate() }
         if (!cfg.enabled) return
+        var victory:UUID?=null
+        var announce=false
+        var champions=emptySet<UUID>()
         transaction { c ->
             // Verify acceptance in the authoritative ledger, never trust a Bukkit event.
             val accepted = c.prepareStatement("SELECT accepted FROM koth_reward_audit WHERE event_id=? AND arena=?").use { s ->
@@ -92,11 +97,37 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
             SqlMatchIntegrity.record(c,frozen,cfg,if(held) "HELD" else "APPROVED",flags)
             if(held) return@transaction
             award(c,frozen,cfg,recipients)
+            if(SummitRewards.active(cfg) && match.winner?.startsWith("guild:")==true && recipients.isNotEmpty()) {
+                announce=recipients.any { owns(c,it.player,"united") }
+                champions=recipients.map { it.player }.filter { owns(c,it,"dynasty") }.toSet()
+                victory=runCatching { UUID.fromString(match.winner.substringAfter(':')) }.getOrNull()
+            }
         }
         revision.incrementAndGet()
+        if (announce || champions.isNotEmpty()) victory?.let {
+            runCatching { onGuildVictory?.invoke(it,match.arena,announce,champions) }
+        }
     }
 
+    private fun owns(c:Connection, player:UUID, id:String):Boolean =
+        c.prepareStatement("SELECT 1 FROM koth_claims WHERE id=? AND player=? AND kind='KOTH_TAG' AND value=? AND status='GRANTED'").use {
+            it.setString(1,"challenge:$id:$player:tag")
+            it.setString(2,player.toString())
+            it.setString(3,"koth_$id")
+            it.executeQuery().use { result -> result.next() }
+        }
+
+    fun hasVanguard(player:UUID) = SummitRewards.active(policy()) && source.connection.use { owns(it,player,"vanguard") }
+
     private fun award(c:Connection,match:VerifiedMatch,cfg:ProgressionPolicy,recipients:List<MatchContribution>) {
+            val split=SummitRewards.active(cfg)
+            val guild=match.winner?.startsWith("guild:")==true
+            if (split && recipients.isNotEmpty()) {
+                require(guild || match.winner?.startsWith("solo:")==true)
+                val recipient=recipients.random().player
+                claim(c,"event:${match.eventId}:roll",recipient,SummitRewards.KIND,
+                    SummitRewards.roll(kotlin.random.Random.nextInt(100)),1)
+            }
             val (cents,units) = SqlMatchIntegrity.allocate(c,match,cfg,recipients)
             cents.forEach { (player, amount) ->
                 if (cfg.packages.isEmpty()) {
@@ -113,13 +144,14 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
                 }
             }
             recipients.sortedWith(compareByDescending<MatchContribution> { it.seconds }.thenBy { it.player.toString() }).forEach { p ->
-                val totals = totals(c,p.player)
-                cfg.releaseChallenges.filter { totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
+                val totals = totals(c,p.player,if(split) guild else null)
+                cfg.releaseChallenges.filter { (!split || (it.id in SummitRewards.guildIds)==guild) && totals.progress(it) == 100 && (!it.exclusive || it.loreDefinition.isNotBlank()) }.forEach { rule ->
                     val earned = c.prepareStatement("INSERT OR IGNORE INTO koth_challenge_awards VALUES(?,?,?,?)").use { s ->
                         s.setString(1,p.player.toString()); s.setString(2,rule.id); s.setLong(3,match.at.toEpochMilli())
                         s.setString(4,match.eventId.toString()); s.executeUpdate() == 1
                     }
                     if (earned) {
+                        if (split) claim(c,"challenge:${rule.id}:${p.player}:items",p.player,SummitRewards.KIND,rule.id,1)
                         val owns = !rule.exclusive || c.prepareStatement("INSERT OR IGNORE INTO koth_exclusive_owners VALUES(?,?,?,?)").use { s ->
                             s.setString(1,rule.id); s.setString(2,p.player.toString()); s.setString(3,match.eventId.toString())
                             s.setLong(4,match.at.toEpochMilli()); s.executeUpdate() == 1
@@ -172,8 +204,9 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
     /** The player-facing limit must not count the deferred historical Crown claims. */
     fun playerClaims(player:UUID):List<ProgressionClaim> = readClaims(player, includeDeferred = false)
     private fun readClaims(player:UUID,includeDeferred:Boolean):List<ProgressionClaim> = source.connection.use { c ->
+        val order=if(includeDeferred) "rowid DESC" else "(status='PENDING') DESC,rowid DESC"
         val visibility=if(includeDeferred) "" else " AND $notDeferredCrownClaim"
-        c.prepareStatement("SELECT * FROM koth_claims WHERE player=?$visibility ORDER BY rowid DESC LIMIT 200").use { s ->
+        c.prepareStatement("SELECT * FROM koth_claims WHERE player=?$visibility ORDER BY $order LIMIT 200").use { s ->
             s.setString(1,player.toString())
             if(!includeDeferred) s.bindDeferredCrownPrefix(2)
             s.executeQuery().use { r -> buildList { while(r.next()) add(ProgressionClaim(r.getString("id"),player,r.getString("kind"),r.getString("value"),r.getLong("amount"),r.getString("status"),r.getString("detail"))) } }
@@ -206,7 +239,7 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
     /** Staff must reconcile the external provider first; no creation or ownership transfer. */
     fun reconcile(id:String,actor:String,paid:Boolean,reason:String):Boolean = transaction { c ->
         require(reason.isNotBlank())
-        val changed=c.prepareStatement("UPDATE koth_claims SET status=?,detail=? WHERE id=? AND status='REVIEW' AND kind IN ('MONEY','GUILD_XP')").use { s ->
+        val changed=c.prepareStatement("UPDATE koth_claims SET status=?,detail=? WHERE id=? AND status='REVIEW' AND kind IN ('MONEY','GUILD_XP','VANILLA')").use { s ->
             s.setString(1,if(paid) "RECONCILED" else "PENDING"); s.setString(2,reason.take(1000)); s.setString(3,id); s.executeUpdate()==1
         }
         if(changed) c.prepareStatement("INSERT INTO koth_claim_reviews(claim,actor,at,action,reason) VALUES(?,?,?,?,?)").use { s ->
@@ -317,8 +350,11 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
         val currentRevision=revision.get()
         progressCache[player]?.takeIf { it.policy==cfg && it.revision==currentRevision }?.let { return it.value.toMap() }
         source.connection.use { c ->
-            val totals=totals(c,player)
+            val split=SummitRewards.active(cfg)
+            val solo=totals(c,player,if(split) false else null)
+            val guild=if(split) totals(c,player,true) else solo
             cfg.releaseChallenges.associate { rule ->
+                val totals=if(rule.id in SummitRewards.guildIds) guild else solo
                 val earned=c.prepareStatement("SELECT 1 FROM koth_challenge_awards WHERE player=? AND challenge=?").use { s ->
                     s.setString(1,player.toString()); s.setString(2,rule.id); s.executeQuery().use { it.next() }
                 }
@@ -326,10 +362,15 @@ class SqlProgressionStore(private val source: DataSource, private val policy: ()
             }.also { progressCache[player]=Cached(cfg,currentRevision,it) }.toMap()
         }
     }.getOrNull()
-    private fun totals(c:Connection,player:UUID):ChallengeTotals {
+    private fun totals(c:Connection,player:UUID,guild:Boolean?):ChallengeTotals {
+        val mode=when(guild) {
+            true -> " AND m.winner LIKE 'guild:%'"
+            false -> " AND m.winner LIKE 'solo:%'"
+            null -> ""
+        }
         var wins=0; var seconds=0L
         val days=mutableSetOf<String>(); val arenas=mutableSetOf<String>(); val groups=mutableListOf<MutableSet<String>>()
-        c.prepareStatement("SELECT m.id,m.at,COALESCE(a.identity,d.identity,m.arena),p.seconds FROM koth_matches m JOIN koth_match_players p ON p.event=m.id LEFT JOIN koth_match_decisions d ON d.event=m.id LEFT JOIN koth_arena_aliases a ON a.alias=m.arena WHERE p.player=? AND p.eligible=1 ORDER BY m.at LIMIT 10000").use { s ->
+        c.prepareStatement("SELECT m.id,m.at,COALESCE(a.identity,d.identity,m.arena),p.seconds FROM koth_matches m JOIN koth_match_players p ON p.event=m.id LEFT JOIN koth_match_decisions d ON d.event=m.id LEFT JOIN koth_arena_aliases a ON a.alias=m.arena WHERE p.player=? AND p.eligible=1$mode ORDER BY m.at LIMIT 10000").use { s ->
             s.setString(1,player.toString()); s.executeQuery().use { r -> while(r.next()) {
                 wins++; seconds+=r.getLong(4); days.add(Instant.ofEpochMilli(r.getLong(2)).atZone(ZoneOffset.UTC).toLocalDate().toString()); arenas.add(r.getString(3))
                 c.prepareStatement("SELECT side FROM koth_match_sides WHERE event=?").use { q -> q.setString(1,r.getString(1)); q.executeQuery().use { sides -> while(sides.next()) {

@@ -44,6 +44,10 @@ internal class KothRewardsGuide(
         add(if (availability() == null) "KOTH challenges are open." else "KOTH challenge rules")
         availability()?.let(::add)
         if (active && !deliveryReady) add("Set delivery is paused. Saved claims are kept.")
+        if (net.badgersmc.ek.application.SummitRewards.active(policy)) {
+            add("Solo and Guild wins count separately. One item roll per victory.")
+            add("One qualifying guild contributor receives the shared roll at random.")
+        }
         add("Win a protected public match. Allies count as one side.")
         val minimum = MenuStyle.duration(policy.minimumScoringSeconds)
         val opponent = MenuStyle.duration(maxOf(policy.minimumOppositionSeconds, protection.minimumOppositionSeconds).toLong())
