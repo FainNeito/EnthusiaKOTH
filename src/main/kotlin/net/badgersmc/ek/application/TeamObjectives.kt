@@ -7,6 +7,13 @@ import java.math.BigDecimal
 
 /** Keep the arena identity, region, payout profile and scheduled mode. */
 internal object TeamObjectives {
+    // Two local dates per setting so alternating Solo/Guild days see both rules.
+    // Anchor to the scheduled date, including delayed starts and replay after a crash.
+    fun regularAllies(arena: KothArena, mode: TeamMode, date: java.time.LocalDate): KothArena {
+        if (mode != TeamMode.GUILD || arena.ignoreFactions) return arena
+        return arena.copy(alliesHelp = Math.floorMod(date.toEpochDay(), 4L) >= 2L)
+    }
+
     fun route(base: KothArena, mode: TeamMode, enabled: Boolean): KothArena {
         if (!enabled || base.family.lowercase() !in setOf("capture","conquest")) return base
         val guild = mode == TeamMode.GUILD && !base.ignoreFactions
@@ -51,7 +58,8 @@ internal object TeamObjectives {
 
     fun rules(event: KothEvent): Component {
         val detail = if (event.guildScoring)
-            "Score while your guild controls the hill alone. Contests freeze points. Highest score wins."
+            (if (event.arena.alliesHelp) "Allies can help the controlling guild. "
+             else "Score while your guild controls the hill alone. ") + "Contests freeze points. Highest score wins."
         else "Control the hill for " + event.arena.captureSeconds + "s to win. Contests pause progress. " +
             "Lose " + points(event.arena.decayPerSecond) + "s per second off the hill."
         return label(event).append(Component.text(" • " + detail, WHITE))

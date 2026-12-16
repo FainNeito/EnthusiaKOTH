@@ -15,6 +15,26 @@ class TeamObjectivesTest {
     private fun event(arena: KothArena, mode: TeamMode) =
         KothEvent(UUID.randomUUID(),arena,Instant.EPOCH,Instant.EPOCH.plusSeconds(900),teamMode=mode)
 
+    @Test fun guildDatesRotateIndependentlyOfSoloDays() {
+        val day = java.time.LocalDate.of(2026,12,16)
+        fun at(offset: Long) = TeamObjectives.regularAllies(base,TeamMode.GUILD,day.plusDays(offset))
+        assertNotEquals(at(0).alliesHelp,at(2).alliesHelp)
+        assertEquals(at(0),at(4))
+        assertSame(base,TeamObjectives.regularAllies(base,TeamMode.SOLO,day))
+        val soloOnly = base.copy(ignoreFactions=true)
+        assertSame(soloOnly,TeamObjectives.regularAllies(soloOnly,TeamMode.GUILD,day))
+        val presence=event(base.copy(alliesHelp=true),TeamMode.GUILD)
+        presence.presenceScoring=true
+        assertTrue(presence.openingLabel.endsWith("Allies disabled"))
+    }
+
+    @Test fun openingExplainsModeAndAllianceRules() {
+        val guild = TeamObjectives.route(base,TeamMode.GUILD,true)
+        assertEquals("Guild Conquest • Allies enabled", event(guild.copy(alliesHelp=true),TeamMode.GUILD).openingLabel)
+        assertEquals("Guild Conquest • Allies disabled", event(guild,TeamMode.GUILD).openingLabel)
+        assertEquals("Solo Capture",event(TeamObjectives.route(base,TeamMode.SOLO,true),TeamMode.SOLO).openingLabel)
+    }
+
     @Test fun soloRequiresFullHoldAndKeepsRewardRouting() {
         val solo = TeamObjectives.route(base,TeamMode.SOLO,true)
         assertEquals("capture",solo.family)
