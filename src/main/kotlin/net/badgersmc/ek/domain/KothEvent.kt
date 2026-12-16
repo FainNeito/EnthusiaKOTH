@@ -53,6 +53,14 @@ data class KothEvent(
         guildScoring -> "Guild KOTH"
         else -> "Solo KOTH"
     }
+    internal val openingLabel: String get() {
+        val type = if (arena.teamObjective) scoringLabel else {
+            val family = arena.family.replace('-', ' ').replace('_', ' ').trim().replaceFirstChar { it.uppercaseChar() }
+            "$scoringLabel • $family"
+        }
+        if (!guildScoring) return type
+        return "$type • Allies " + if (arena.alliesHelp && !presenceScoring) "enabled" else "disabled"
+    }
     internal val soloNames = ConcurrentHashMap<UUID, String>()
     internal fun standings() = scores.entries.sortedWith(
         compareByDescending<Map.Entry<TeamId, Double>> { it.value }.thenBy { it.key.id }

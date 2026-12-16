@@ -34,6 +34,8 @@ object SummitRewards {
     private val chances = listOf(25,20,15,12,10,8,5,3,2)
     private val prizes = listOf(p("GOLDEN_APPLE",16),p("EXPERIENCE_BOTTLE",64),totem.copy(count=2),
         ingots(1),p("SHULKER_BOX",2),apples(1),p("NETHERITE_UPGRADE_SMITHING_TEMPLATE"),beacon,swift)
+    val victoryPreview = prizes.zip(chances)
+
     fun roll(percentile:Int):String {
         require(percentile in 0..99)
         var remaining=percentile
@@ -52,6 +54,12 @@ object SummitRewards {
     val effects = mapOf("hillbreaker" to "Volcanic", "king_of_the_hill" to "Golden Victory",
         "warbound" to "Crimson Slash", "united" to "Guild victory announcement",
         "vanguard" to "Guild join message", "dynasty" to "Dynasty Ascension")
+    fun previewEffects(rule: ChallengeRule): List<String> {
+        val bundle = CosmeticTrack.describes(rule.tag)
+        return if (bundle != null) listOf(bundle.finisher, bundle.secondary, bundle.message)
+            else listOfNotNull(effects[rule.id])
+    }
+
     val guildIds = milestones.keys.drop(6).toSet()
     val extra = milestones.keys.drop(3).mapIndexed { index,id ->
         val wins=listOf(1,5,25,50,100,200)[(index+3)%6]

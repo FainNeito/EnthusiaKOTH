@@ -436,7 +436,9 @@ class KothService(
         }
         sendEventMessage(
             event,
-            lang.arenaMsg("koth.begin", "koth_name" to event.arena.name.arenaComponent(), "location" to locString(event.arena.zone)),
+            lang.arenaMsg("koth.begin", "koth_name" to event.arena.name.arenaComponent(), "location" to locString(event.arena.zone))
+                .append(net.kyori.adventure.text.Component.text(" • " + event.openingLabel,
+                    net.kyori.adventure.text.format.NamedTextColor.GOLD)),
         )
         runCatching { liveEffects(event, openingAudience(event)) }.onFailure { logger("KOTH '${event.arena.id}' opening effects failed", it) }
     }
@@ -1376,9 +1378,13 @@ class KothService(
             next.scheduledAt.plusSeconds(arena.durationSeconds.toLong())
         else live.plusSeconds(arena.durationSeconds.toLong())
         if (live >= end) return false
+        val objective = TeamObjectives.route(arena, next.teamMode, cfg.teamObjectives && next.startSource != EventKind.PRIVATE_TEST)
+        val regular = next.startSource == EventKind.SCHEDULED && blitzRound == null
         val event = KothEvent(
             id = activationId,
-            arena = TeamObjectives.route(arena, next.teamMode, cfg.teamObjectives && next.startSource != EventKind.PRIVATE_TEST),
+            arena = if (regular && (objective.teamObjective || !(cfg.presenceScoring || cfg.guildPresence)))
+                TeamObjectives.regularAllies(objective, next.teamMode, next.scheduledAt.atZone(cfg.schedule.zone).toLocalDate())
+            else objective,
             startsAt = now,
             endsAt = end,
             liveAt = live,

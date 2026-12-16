@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import io.mockk.*
+import net.badgersmc.ek.application.SummitRewards
 import net.badgersmc.ek.application.CosmeticTrack
 import net.badgersmc.ek.application.ProgressionPolicy
 import net.badgersmc.ek.application.RewardProtectionConfig
@@ -92,6 +93,51 @@ class KothRewardsGuideTest {
             for (internal in listOf("TEST","legacy","roster history","readiness","unknown","=true","=false","Crown")) {
                 assertFalse(text.contains(internal,ignoreCase = true), text)
             }
+        }
+    }
+
+    @Test fun lockedMilestonesAndRollAreReadOnly() {
+        mockkStatic(Bukkit::class)
+        mockkStatic(::prizeStacks)
+        mockkObject(MenuStyle)
+        try {
+            val player = mockk<Player>(relaxed = true)
+            val held = slot<InventoryHolder>()
+            val service = mockk<TagService>()
+            val registry = mockk<org.enthusia.tags.TagRegistry>()
+            val tag = mockk<org.enthusia.tags.TagDefinition>()
+            val stack = mockk<ItemStack>(relaxed = true)
+            every { Bukkit.createInventory(capture(held), any<Int>(), any<Component>()) } answers { mockk<Inventory>(relaxed=true) }
+            every { MenuStyle.item(any<Material>(), any(), any(), any()) } returns stack
+            every { MenuStyle.fill(any()) } just Runs
+            every { prizeStacks(any()) } returns listOf(stack)
+            val services = mockk<ServicesManager>()
+            every { Bukkit.getServicesManager() } returns services
+            every { services.load(TagService::class.java) } returns service
+            every { service.registry } returns registry
+            every { registry.get(any()) } returns tag
+            every { service.canSample(player, tag) } returns true
+            every { service.previewTags(player, listOf(tag)) } just Runs
+            every { service.previewKothCosmetic(player, any(), any()) } returns true
+            val guild = mutableListOf<String>()
+            val policy = SummitRewards.enable(CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED))
+            for (rule in policy.releaseChallenges) {
+                SummitPreview.show(player, rule, emptyList(), {}) { guild.add(it) }
+                val actions = (held.captured as ProgressionMenu).actions
+                actions.getValue(20).invoke()
+                verify { registry.get(rule.tag) }
+                SummitRewards.previewEffects(rule).indices.forEach { actions.getValue(22 + it).invoke() }
+            }
+            verify(exactly=12) { service.previewTags(player, listOf(tag)) }
+            verify(exactly=12) { service.previewKothCosmetic(player, any(), any()) }
+            assertEquals(listOf("united", "vanguard", "dynasty"), guild)
+            SummitPreview.show(player, null, emptyList(), {}) { fail<Unit>("Unexpected effect") }
+            assertEquals(setOf(36,44), (held.captured as ProgressionMenu).actions.keys)
+            verify(exactly=0) { service.grantTagPersisted(any(), any()) }
+        } finally {
+            unmockkObject(MenuStyle)
+            unmockkStatic(::prizeStacks)
+            unmockkStatic(Bukkit::class)
         }
     }
 

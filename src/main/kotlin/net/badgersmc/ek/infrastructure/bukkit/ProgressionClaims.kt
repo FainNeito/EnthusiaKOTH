@@ -63,25 +63,7 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     private fun deliverItems(claim: ProgressionClaim): String {
         check(Bukkit.isPrimaryThread())
         val player = Bukkit.getPlayer(claim.player) ?: return "Reconnect to claim items."
-        val items = SummitRewards.contents(claim.value).flatMap { prize ->
-            val book = when (prize.item) {
-                "WIND_BURST" -> Enchantment.WIND_BURST
-                "SWIFT_SNEAK" -> Enchantment.SWIFT_SNEAK
-                else -> null
-            }
-            if (book != null) List(prize.count) {
-                ItemStack(Material.ENCHANTED_BOOK).apply {
-                    val meta = itemMeta as EnchantmentStorageMeta
-                    check(meta.addStoredEnchant(book,3,false))
-                    itemMeta = meta
-                }
-            } else {
-                val type = Material.valueOf(prize.item)
-                (0 until prize.count step type.maxStackSize).map { start ->
-                    ItemStack(type, minOf(prize.count-start,type.maxStackSize))
-                }
-            }
-        }
+        val items = SummitRewards.contents(claim.value).flatMap(::prizeStacks)
         if (items.isEmpty()) return "Unknown reward. Claim retained."
         val inventory = player.inventory
         val contents = inventory.storageContents
@@ -143,6 +125,26 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
                 if(runCatching { Bukkit.dispatchCommand(Bukkit.getConsoleSender(),c.value) }.getOrDefault(false))
                     store.transition(c.id,c.player,"REVIEW","DISPATCHED","Command accepted; XP amount requires companion verification")
             }
+        }
+    }
+}
+
+internal fun prizeStacks(prize: SummitRewards.Prize): List<ItemStack> {
+    val book = when (prize.item) {
+        "WIND_BURST" -> Enchantment.WIND_BURST
+        "SWIFT_SNEAK" -> Enchantment.SWIFT_SNEAK
+        else -> null
+    }
+    return if (book != null) List(prize.count) {
+        ItemStack(Material.ENCHANTED_BOOK).apply {
+            val meta = itemMeta as EnchantmentStorageMeta
+            check(meta.addStoredEnchant(book,3,false))
+            itemMeta = meta
+        }
+    } else {
+        val type = Material.valueOf(prize.item)
+        (0 until prize.count step type.maxStackSize).map { start ->
+            ItemStack(type, minOf(prize.count-start,type.maxStackSize))
         }
     }
 }

@@ -337,7 +337,8 @@ class KothFairnessIntegrationTest {
     @Test fun `start and winner remain global while capture entry stays local`() {
         val service = service(localAudience = true)
         assertTrue(service.startEvent(arena(), teamMode = TeamMode.GUILD))
-        verify(exactly = 1) { idle.sendMessage(Component.text("koth.begin")) }
+        verify(exactly = 1) { idle.sendMessage(Component.text("koth.begin")
+            .append(Component.text(" • Guild KOTH • Capture • Allies disabled", net.kyori.adventure.text.format.NamedTextColor.GOLD))) }
         service.tick()
         verify(exactly = 1) { capper.sendMessage(Component.text("koth.enter")) }
         verify(exactly = 0) { idle.sendMessage(Component.text("koth.enter")) }

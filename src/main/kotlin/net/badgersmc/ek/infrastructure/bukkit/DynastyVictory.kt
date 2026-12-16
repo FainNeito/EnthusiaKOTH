@@ -11,10 +11,10 @@ import kotlin.math.sin
 internal object DynastyVictory {
     private val colors = listOf(0xA352FF, 0xFFCD45).map { Particle.DustOptions(Color.fromRGB(it),1.1f) }
 
-    fun play(plugin: JavaPlugin, champion: Player) {
+    fun play(plugin: JavaPlugin, champion: Player, privatePreview: Boolean = false) {
         val origin = champion.location
         val world = champion.world
-        val viewers = world.players.filter { it.location.distanceSquared(origin) <= 256 && it.canSee(champion) }.take(32)
+        val viewers = if (privatePreview) listOf(champion) else world.players.filter { it.location.distanceSquared(origin) <= 256 && it.canSee(champion) }.take(32)
         object : BukkitRunnable() {
             var tick = 0
             override fun run() {

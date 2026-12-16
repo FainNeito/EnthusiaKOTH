@@ -38,6 +38,36 @@ class ProgressionController(
     private val plugin:JavaPlugin,
     private val scheduledHills: (ProgressionPolicy) -> Set<String>? = { null },
 ):Listener, KothRewardsMenuV1 {
+    private fun unitedMessage(name: String, arena: Component) = Component.text("[United] ",net.kyori.adventure.text.format.NamedTextColor.GREEN)
+                    .append(Component.text("$name captured ",MenuStyle.CREAM)).append(arena)
+
+    private fun vanguardMessage(player: Player, name: String) = Component.text("[Vanguard] ",net.kyori.adventure.text.format.NamedTextColor.AQUA)
+            .append(Component.text("${player.name} joined the ranks of $name.",MenuStyle.CREAM))
+
+    private fun preview(player: Player, rule: ChallengeRule?, back: () -> Unit) {
+        val payouts = buildList {
+            if (rule != null) return@buildList
+            val xp = Bukkit.getPluginManager().getPlugin("LumaGuilds")?.takeIf { it.isEnabled }
+                ?.config?.get("koth.guild-win-xp")
+            if (xp is Int && xp in 1..1_000_000) add(line("Guild XP per winning round", xp))
+            val rewards = cfg().rewards
+            arenas().values.map { (it.rewardFamily ?: if (it.keepInventory) "keep-inventory" else it.family).lowercase() }
+                .distinct().sorted().forEach { key ->
+                    val reward = rewards[key] ?: return@forEach
+                    val family = MenuStyle.label(key)
+                    if (reward.guildVaultMoney > 0) add(line("$family guild vault", reward.guildVaultMoney))
+                    if (reward.soloVaultMoney > 0) add(line("$family solo", reward.soloVaultMoney))
+                }
+        }
+        SummitPreview.show(player, rule, payouts, back) { id ->
+            when (id) {
+                "united" -> player.sendMessage(unitedMessage("Your guild", Component.text("WinterFell")))
+                "vanguard" -> player.sendMessage(vanguardMessage(player, "your guild"))
+                "dynasty" -> DynastyVictory.play(plugin, player, privatePreview = true)
+            }
+        }
+    }
+
     fun bindGuildEffects() {
         store.onGuildVictory = { guild, arena, announce, champions ->
             plugin.server.scheduler.runTask(plugin,Runnable {
@@ -46,8 +76,7 @@ class ProgressionController(
                     ?.let { DynastyVictory.play(plugin,it) }
                 if (!announce) return@Runnable
                 val name=guilds.guildName(guild) ?: return@Runnable
-                Bukkit.broadcast(Component.text("[United] ",net.kyori.adventure.text.format.NamedTextColor.GREEN)
-                    .append(Component.text("$name captured ",MenuStyle.CREAM)).append(arenaName(arena)))
+                Bukkit.broadcast(unitedMessage(name, arenaName(arena)))
             })
         }
     }
@@ -241,11 +270,14 @@ class ProgressionController(
                 val policy = settings.policy()
                 val rotation = if (policy.cosmeticTrack) activeObjectives(policy) else null
                 val bundlesReady = !policy.cosmeticTrack || claims.definitionIssues(policy).isEmpty()
+                val split = SummitRewards.active(policy)
+                val back = { open(player, page, index, fromGuide) }
                 policy.releaseChallenges.forEach { rule ->
                     val percent=progress?.get(rule.id)
                     val bundle = if (policy.cosmeticTrack) CosmeticTrack.describes(rule.tag) else null
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
                         Component.text(LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: MenuStyle.label(rule.id) },MenuStyle.GOLD),listOfNotNull(
+                            if (split) hint("Click to preview rewards") else null,
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
                             line("Source",if (!SummitRewards.active(policy)) "Protected public KOTH wins"
                                 else if (rule.id in SummitRewards.guildIds) "Guild KOTH contributor" else "Solo KOTH"),
@@ -272,8 +304,12 @@ class ProgressionController(
                                 player.uniqueId -> "You earned this. No one else can."
                                 else -> "Already earned by another player."
                             },MenuStyle.GOLD)),
-                        glow=(percent ?: 0)>=100))
+                        glow=(percent ?: 0)>=100), if (split) ({ preview(player, rule, back) }) else null)
                 }
+                if (split) add(entry(Material.CHEST, "Victory roll", listOf(
+                    text("One random prize per qualifying win."),
+                    hint("Click for prizes, odds and win payouts")
+                ))) { preview(player, null, back) }
             }
         }
         if(entries.isEmpty()) entries += when(page) {
@@ -439,8 +475,7 @@ class ProgressionController(
         if(!store.hasVanguard(event.playerId)) return
         val player=Bukkit.getPlayer(event.playerId) ?: return
         val name=guilds.guildName(event.guildId) ?: return
-        val message=Component.text("[Vanguard] ",net.kyori.adventure.text.format.NamedTextColor.AQUA)
-            .append(Component.text("${player.name} joined the ranks of $name.",MenuStyle.CREAM))
+        val message=vanguardMessage(player, name)
         guilds.onlineMembers(event.guildId).filter { it.canSee(player) }.forEach { it.sendMessage(message) }
     }
     @EventHandler fun removed(event:GuildMemberRemovedEvent) { service.membershipChanged(event.playerId); store.change(event.playerId,event.guildId,"REMOVE") }
