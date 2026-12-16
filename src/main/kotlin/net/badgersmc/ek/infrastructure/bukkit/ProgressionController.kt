@@ -38,6 +38,20 @@ class ProgressionController(
     private val plugin:JavaPlugin,
     private val scheduledHills: (ProgressionPolicy) -> Set<String>? = { null },
 ):Listener, KothRewardsMenuV1 {
+    fun bindGuildEffects() {
+        store.onGuildVictory = { guild, arena, announce, champions ->
+            plugin.server.scheduler.runTask(plugin,Runnable {
+                if (champions.isNotEmpty()) guilds.onlineMembers(guild)
+                    .firstOrNull { it.uniqueId in champions && it.isOnline }
+                    ?.let { DynastyVictory.play(plugin,it) }
+                if (!announce) return@Runnable
+                val name=guilds.guildName(guild) ?: return@Runnable
+                Bukkit.broadcast(Component.text("[United] ",net.kyori.adventure.text.format.NamedTextColor.GREEN)
+                    .append(Component.text("$name captured ",MenuStyle.CREAM)).append(arenaName(arena)))
+            })
+        }
+    }
+
     override fun open(player:java.util.UUID,page:String):Boolean {
         if (!plugin.isEnabled || !Bukkit.isPrimaryThread() || page !in setOf("home","challenges","claims","results")) return false
         val online=Bukkit.getPlayer(player) ?: return false
@@ -93,7 +107,8 @@ class ProgressionController(
         val p=settings.policy()
         add("Progression: ${if(p.enabled) "enabled" else "disabled pending TEST"}; protection=${cfg().rewardProtection.enabled}")
         add("Match contributor threshold: ${cfg().fairness.contributorMinimumPercent}%.")
-        if (p.cosmeticTrack) add("Tag-only companion: ${p.cosmeticArenaScope}; legacy prizes retained, no extra money, items or XP.")
+        if (SummitRewards.active(p)) add("Solo and Guild tracks: vanilla milestones and one victory roll. Legacy payouts retained.")
+        else if (p.cosmeticTrack) add("Tag-only companion: ${p.cosmeticArenaScope}; legacy prizes retained, no extra money, items or XP.")
         add("Guild alliance API: ${if(runCatching { guilds.protectionRoster() != null }.getOrDefault(false)) "available" else "unavailable - no verified credit"}")
         add("LoreItems queue=${claims.loreAvailable()}; durable Tags=${claims.tagsAvailable()}")
         addAll(claims.definitionIssues(p))
@@ -125,6 +140,10 @@ class ProgressionController(
 
     private fun rewardsGuide(player: Player) {
         val policy = settings.policy()
+        if (SummitRewards.active(policy)) {
+            open(player,"challenges")
+            return
+        }
         val guide = guide(policy)
         val receipts = store.cosmeticReceipts(player.uniqueId)
         val progress = if (policy.cosmeticTrack) store.progress(player.uniqueId).orEmpty() else emptyMap()
@@ -200,8 +219,11 @@ class ProgressionController(
                 val pending=c.status=="PENDING"
                 val (statusText,statusColor)=claimStatus(c.status)
                 val bundle = CosmeticTrack.describes(c)
+                val prizes=if(c.kind==SummitRewards.KIND) SummitRewards.contents(c.value) else emptyList()
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
-                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
+                    if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else if(prizes.isNotEmpty()) line("Reward",if(c.value.startsWith("roll_")) "Victory roll" else MenuStyle.label(c.value))
+                    else line("Reward",bundle?.title ?: MenuStyle.label(c.value)),
+                    *prizes.map { text(it.label) }.toTypedArray(),
                     bundle?.let { text("Source: /koth challenges") },
                     bundle?.let { line("Kill animation", it.finisher) },
                     bundle?.let { line(it.secondaryType, it.secondary) },
@@ -225,7 +247,11 @@ class ProgressionController(
                     add(MenuEntry(when { rule.exclusive -> Material.NETHER_STAR; rule.wins>=25 -> Material.DIAMOND_SWORD; else -> Material.IRON_SWORD },
                         Component.text(LegacyCrownClaimPolicy.displayName(rule.id) { bundle?.title ?: MenuStyle.label(rule.id) },MenuStyle.GOLD),listOfNotNull(
                             line("Progress",percent?.let { "$it%" } ?: "Not tracked yet"),Component.empty(),
-                            line("Source","Protected public KOTH wins"),
+                            line("Source",if (!SummitRewards.active(policy)) "Protected public KOTH wins"
+                                else if (rule.id in SummitRewards.guildIds) "Guild KOTH contributor" else "Solo KOTH"),
+                            *if(SummitRewards.active(policy)) SummitRewards.contents(rule.id).map { text(it.label) }.toTypedArray()
+                                else emptyArray<Component>(),
+                            SummitRewards.effects[rule.id]?.takeIf { SummitRewards.active(policy) }?.let { line("Unlock",it) },
                             line("Wins",rule.wins),line("Independent opponents",rule.opponents),
                             if (policy.cosmeticArenaScope == CosmeticTrack.ArenaScope.SHARED) line("Arenas","Any eligible arena")
                             else line("Different arenas",rule.arenas),
@@ -380,8 +406,8 @@ class ProgressionController(
         "APPROVED" -> if(qualifying) Triple(Material.LIME_DYE,"Counted",MenuStyle.GOLD) else Triple(Material.GRAY_DYE,"No credit",MenuStyle.MUTED)
         else -> Triple(Material.GRAY_DYE,"Older match",MenuStyle.MUTED)
     }
-    private fun claimIcon(kind:String)=when(kind) { "MONEY" -> Material.GOLD_INGOT; "LORE" -> Material.ENCHANTED_BOOK; "CHOICE" -> Material.BUNDLE; else -> Material.PAPER }
-    private fun claimKind(value:String)=when(value) { CosmeticTrack.CLAIM_KIND -> "Tag + cosmetics"; "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
+    private fun claimIcon(kind:String)=when(kind) { SummitRewards.KIND -> Material.CHEST; "MONEY" -> Material.GOLD_INGOT; "LORE" -> Material.ENCHANTED_BOOK; "CHOICE" -> Material.BUNDLE; else -> Material.PAPER }
+    private fun claimKind(value:String)=when(value) { SummitRewards.KIND -> "Vanilla items"; CosmeticTrack.CLAIM_KIND -> "Tag + cosmetics"; "MONEY" -> "Coins"; "LORE" -> "Item"; "CHOICE" -> "Reward package"; else -> MenuStyle.label(value) }
     private fun claimStatus(value:String):Pair<String,net.kyori.adventure.text.format.TextColor> = when(value) {
         "PENDING" -> "Ready to claim" to MenuStyle.GOLD; "SENDING" -> "Being delivered" to MenuStyle.GOLD
         "QUEUED" -> "Queued for delivery" to MenuStyle.GOLD; "REVIEW" -> "Waiting for staff review" to MenuStyle.GOLD
@@ -407,7 +433,16 @@ class ProgressionController(
         })
     }
     @EventHandler fun drag(event:InventoryDragEvent) { if(event.view.topInventory.holder is ProgressionMenu) event.isCancelled=true }
-    @EventHandler fun joined(event:GuildMemberJoinEvent) { service.membershipChanged(event.playerId); store.change(event.playerId,event.guildId,"JOIN") }
+    @EventHandler fun joined(event:GuildMemberJoinEvent) {
+        service.membershipChanged(event.playerId)
+        store.change(event.playerId,event.guildId,"JOIN")
+        if(!store.hasVanguard(event.playerId)) return
+        val player=Bukkit.getPlayer(event.playerId) ?: return
+        val name=guilds.guildName(event.guildId) ?: return
+        val message=Component.text("[Vanguard] ",net.kyori.adventure.text.format.NamedTextColor.AQUA)
+            .append(Component.text("${player.name} joined the ranks of $name.",MenuStyle.CREAM))
+        guilds.onlineMembers(event.guildId).filter { it.canSee(player) }.forEach { it.sendMessage(message) }
+    }
     @EventHandler fun removed(event:GuildMemberRemovedEvent) { service.membershipChanged(event.playerId); store.change(event.playerId,event.guildId,"REMOVE") }
     @EventHandler fun relation(event:GuildRelationChangeEvent) {
         service.relationChanged(); store.change(null,event.guild1,"RELATION:${event.guild2}"); store.change(null,event.guild2,"RELATION:${event.guild1}")

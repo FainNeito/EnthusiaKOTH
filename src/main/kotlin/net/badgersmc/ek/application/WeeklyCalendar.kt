@@ -49,6 +49,8 @@ internal object WeeklyCalendar {
                     val team = when {
                         series -> weekly.pioneerMode ?: scheduledMode(id, arena.family, arena.ignoreFactions, date, round, "blitz:$time")
                         weekly.normalModeSeed != null && !arena.ignoreFactions -> regularMode(schedule, date, index, weekly.normalModeSeed)
+                        cfg.teamObjectives && !arena.ignoreFactions && arena.family.lowercase() in setOf("capture","conquest") ->
+                            if ((date.toEpochDay() * weekly.times.size + index) % 2L == 0L) TeamMode.SOLO else TeamMode.GUILD
                         else -> scheduledMode(id, arena.family, arena.ignoreFactions, date, index, time.toString())
                     }
                     add(ScheduledOccurrence(key, id, instant, team))

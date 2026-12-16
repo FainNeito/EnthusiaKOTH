@@ -167,8 +167,8 @@ class KothService(
             event.resolution = MatchResolution()
         }
         val blitz = BlitzRound.parse(event.occurrenceId) != null
-        event.presenceScoring = cfg.presenceScoring || (cfg.guildPresence && !blitz && !event.isPrivateTest &&
-            event.source != EventKind.PRIVATE_TEST && event.guildScoring)
+        event.presenceScoring = !event.arena.teamObjective && (cfg.presenceScoring || (cfg.guildPresence && !blitz && !event.isPrivateTest &&
+            event.source != EventKind.PRIVATE_TEST && event.guildScoring))
         event.overtimeEnabled = (event.presenceScoring || event.resolution != null || cfg.conquestOvertime) && !blitz
         val policy = cfg.rewardProtection.forRound(blitz)
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
@@ -317,13 +317,17 @@ class KothService(
         internal fun applyCaptureControl(event: KothEvent, teamsInZone: List<TeamId>): CaptureControlStep {
             val arena = event.arena
             val previous = event.currentController
+            val soloCapture = arena.teamObjective && !event.guildScoring
+            if (soloCapture) TeamObjectives.decayAbsent(event, teamsInZone)
             if (previous != null) {
                 val contested = arena.contestWhenMultipleCappers && teamsInZone.size > 1
-                if (previous in teamsInZone && !contested) {
-                    return CaptureControlStep(progressCurrent = true)
+                if (previous in teamsInZone) {
+                    if (!contested) return CaptureControlStep(progressCurrent = true)
+                    // Retain the Solo holder without scoring or emitting leave/enter cues.
+                    if (soloCapture) return CaptureControlStep()
                 }
 
-                when (arena.leaveBehavior) {
+                if (!soloCapture) when (arena.leaveBehavior) {
                     CaptureLeaveBehavior.RESET -> event.scores.remove(previous)
                     CaptureLeaveBehavior.DECAY -> {
                         val next = ((event.scores[previous] ?: 0.0) - arena.decayPerSecond).coerceAtLeast(0.0)
@@ -426,6 +430,7 @@ class KothService(
     private fun goLive(event: KothEvent) {
         if (event.liveAnnounced) return
         event.liveAnnounced = true
+        if (event.arena.teamObjective) sendEventMessage(event, TeamObjectives.rules(event))
         if (event.presenceScoring) {
             sendEventMessage(event, overtimeMessages.rules(event.guildScoring, event.overtimeEnabled))
         }
@@ -507,6 +512,10 @@ class KothService(
         }
         if (!event.liveAnnounced) goLive(event)
         if (event.overtime == null && now >= event.endsAt) {
+            if (TeamObjectives.incompleteHold(event)) {
+                closeUnplayed(event, FinishReason.NO_PLAY)
+                return
+            }
             val winner = resolveWinner(event)
             val extra = if (winner == null) ConquestOvertime.open(event, now) else null
             if (extra == null) {
@@ -644,7 +653,7 @@ class KothService(
             cfg.display,
             event,
             arena.name,
-            if (event.presenceScoring) event.standings().map { (team, score) -> finishName(event, team) to score } else emptyList(),
+            if (event.presenceScoring || (event.arena.teamObjective && event.guildScoring)) event.standings().map { (team, score) -> finishName(event, team) to score } else emptyList(),
         )
 
         if (!event.isPrivateTest && cfg.discord.enabled && cfg.discord.liveUpdateSeconds > 0) {
@@ -679,12 +688,17 @@ class KothService(
                     "koth.enter",
                     "entered" to PresenceHud.teamLabel(teamName(team), event.guildScoring),
                     "koth_name" to arena.name.arenaComponent(),
-                    "captime" to formatTime(arena.captureSeconds.toLong()),
+                    "captime" to formatTime(captureTimeLeft(event, team)),
                 ),
                 captureOnly = true,
             )
         }
         if (step.progressCurrent) tickCaptureProgress(event, arena)
+    }
+
+    private fun captureTimeLeft(event: KothEvent, team: TeamId): Long {
+        val held = if (event.arena.teamObjective) event.scores[team]?.toLong() ?: 0L else 0L
+        return (event.arena.captureSeconds - held).coerceAtLeast(0L)
     }
 
     private fun announceLeave(event: KothEvent, controller: TeamId) {
@@ -697,7 +711,7 @@ class KothService(
                 "koth.leave",
                 "left" to PresenceHud.teamLabel(teamName(controller), event.guildScoring),
                 "koth_name" to event.arena.name.arenaComponent(),
-                "time_left" to formatTime(event.arena.captureSeconds.toLong()),
+                "time_left" to formatTime(captureTimeLeft(event, controller)),
             ),
             captureOnly = true,
         )
@@ -705,6 +719,11 @@ class KothService(
 
     private fun tickConquest(event: KothEvent, arena: KothArena, teamsInZone: List<TeamId>, players: List<Player>,
                              sideOf: (Player) -> TeamId?) {
+        if (arena.teamObjective) {
+            val holder = teamsInZone.singleOrNull()
+            val count = if (holder == null) 0 else players.count { sideOf(it) == holder }
+            return TeamObjectives.score(event,teamsInZone,count)
+        }
         if (teamsInZone.size != 1) {
             event.currentController = null
             return
@@ -840,7 +859,7 @@ class KothService(
     private fun closeUnplayed(event: KothEvent, reason: FinishReason) {
         if (events[event.id] !== event || event.state != EventState.ACTIVE) return
         event.state = EventState.CANCELLED
-        val description = when (reason) {
+        val description = if (TeamObjectives.incompleteHold(event)) "Solo Capture ended without a full hold" else when (reason) {
             FinishReason.NO_PLAY -> "No qualifying objective play"
             FinishReason.INDISTINGUISHABLE -> "No supported distinction between finalists"
             else -> "Objective verification interrupted"
@@ -849,7 +868,9 @@ class KothService(
         try {
             settleConsumedStart(event)
             runCompletionStep(event, "no-contest announcement") {
-                sendEventMessage(event, overtimeMessages.cancelled(event.arena.name, reason))
+                sendEventMessage(event, if (TeamObjectives.incompleteHold(event))
+                    TeamObjectives.label(event).append(net.kyori.adventure.text.Component.text(" • Time expired without a full hold. No winner."))
+                else overtimeMessages.cancelled(event.arena.name, reason))
             }
             if (!event.isPrivateTest) runCompletionStep(event, "Discord no-contest notification") {
                 discordWebhook.sendCancelled(event.id, event.arena.name, description)
@@ -1168,7 +1189,7 @@ class KothService(
         val live = start.plusSeconds(warmupFor(arena))
         val event = KothEvent(
             id = UUID.randomUUID(),
-            arena = arena,
+            arena = TeamObjectives.route(arena, teamMode, cfg.teamObjectives && kind != EventKind.PRIVATE_TEST),
             startsAt = start,
             endsAt = live.plusSeconds((durationOverride ?: arena.durationSeconds).toLong()),
             liveAt = live,
@@ -1357,7 +1378,7 @@ class KothService(
         if (live >= end) return false
         val event = KothEvent(
             id = activationId,
-            arena = arena,
+            arena = TeamObjectives.route(arena, next.teamMode, cfg.teamObjectives && next.startSource != EventKind.PRIVATE_TEST),
             startsAt = now,
             endsAt = end,
             liveAt = live,
@@ -1735,6 +1756,13 @@ class KothService(
                 val team = sideOf(player)
                 val points = team?.let { event.scores[it]?.toInt() ?: 0 }
                 player.sendActionBar(PresenceHud.score(event.guildScoring, points))
+            }
+            return
+        }
+        if (event.arena.teamObjective) {
+            val clockText = formatTime(event.endsAt.countdownSeconds(clock.instant()))
+            playersInZone.filter(notificationsEnabled).forEach { player ->
+                player.sendActionBar(TeamObjectives.action(event,sideOf(player),contested,clockText))
             }
             return
         }

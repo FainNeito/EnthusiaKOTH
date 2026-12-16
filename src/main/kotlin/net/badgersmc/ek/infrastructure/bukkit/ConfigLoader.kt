@@ -37,6 +37,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             configVersion = configVersion,
             conquestOvertime = boolean(config, "conquest-overtime.enabled", false),
             presenceScoring = config.contains("presence-scoring.enabled", true) && config.getBoolean("presence-scoring.enabled"),
+            teamObjectives = config.getBoolean("team-objectives.enabled", false),
             guildPresence = boolean(config, "guild-presence.enabled", false),
             matchResolution = boolean(config, "match-resolution.enabled", false),
             maxConcurrentEvents = integer(config, "events.max-concurrent", 1).coerceIn(1, 16),
@@ -258,7 +259,11 @@ internal object ArenaConfigLoader {
                 schedule = strings(arena, "schedule"),
                 rewards = strings(arena, "rewards"),
                 chancedRewards = chancedRewards(arena, "chanced-rewards"),
-                captureSpeedBonuses = captureBonuses(arena, "capture-speed-bonuses"),
+                captureSpeedBonuses = if (config.getBoolean("team-objectives.enabled", false) &&
+                    !arena.contains("capture-speed-bonuses", true) &&
+                    string(arena, "family", "capture").lowercase() in setOf("capture", "conquest"))
+                    captureBonuses(config, "conquest.capture-speed-bonuses")
+                else captureBonuses(arena, "capture-speed-bonuses"),
                 keepInventory = boolean(arena, "keep-inventory", false),
                 keepExperience = boolean(arena, "keep-experience", true),
                 displayName = try { net.badgersmc.ek.domain.ArenaName.parse(arena.getString("display-name")) }

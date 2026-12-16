@@ -32,6 +32,7 @@ data class EnthusiaKothConfig(
     val conquestOvertime: Boolean = false,
     val presenceScoring: Boolean = false,
     val guildPresence: Boolean = false,
+    val teamObjectives: Boolean = false,
     val matchResolution: Boolean = false,
 )
 

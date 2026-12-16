@@ -466,6 +466,19 @@ class KothQueueTest {
         assertEquals(1, store.load().size)
     }
 
+    @Test fun teamObjectivesOverridePresenceForBothQueuedModes() {
+        for (mode in listOf(TeamMode.SOLO,TeamMode.GUILD)) {
+            val arena = arena("capture").copy(family="conquest",ignoreFactions=false)
+            val store = InMemoryEventQueueStore(listOf(QueuedEvent(arena.id,EventKind.SCHEDULED,now,teamMode=mode)))
+            val service = service(store,LockState.UNLOCKED,mapOf(arena.id to arena),objectives=true)
+            service.processQueue()
+            val event = checkNotNull(service.activeEvent)
+            assertEquals(if (mode==TeamMode.SOLO) "capture" else "conquest",event.arena.family)
+            assertEquals(false,event.presenceScoring)
+            assertEquals(true,event.arena.teamObjective)
+        }
+    }
+
     @Test
     fun `temporary lock beyond old sixty retry ceiling still starts exactly once after unlock`() {
         val arena = arena("capture")
@@ -774,6 +787,7 @@ class KothQueueTest {
         lockProvider: () -> LockState = { lock },
         bind: ((QueuedEvent, UUID) -> Boolean)? = null,
         discard: ((QueuedEvent) -> Boolean)? = null,
+        objectives: Boolean = false,
     ): KothService {
         val lang = mockk<LangService>(relaxed = true)
         every { lang.msg(any(), *anyVararg()) } returns Component.empty()
@@ -781,6 +795,7 @@ class KothQueueTest {
             cfgLoader = {
                 EnthusiaKothConfig(
                     locks = LockConfig(lockProvider()),
+                    teamObjectives = objectives, presenceScoring = objectives, guildPresence = objectives,
                     schedule = schedule,
                     arenas = arenaMap.mapValues { ArenaConfig(family = it.value.family) },
                     display = DisplayConfig(zoneBorder = false),

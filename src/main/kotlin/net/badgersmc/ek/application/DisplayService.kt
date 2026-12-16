@@ -36,7 +36,12 @@ class DisplayService(
                  standings: List<Pair<String, Int>> = emptyList()) {
         val guild = event?.guildScoring == true
         val holder = capper?.let { PresenceHud.teamLabel(it, guild) }
-        val text = if (standings.isNotEmpty()) {
+        val text = if (event != null && event.arena.teamObjective && event.overtime == null && settings.bossbarTitle.isBlank()) {
+            TeamObjectives.bar(event,timeLeft,contested) { team ->
+                if (team == event.currentController) capper ?: "Leader"
+                else standings.getOrNull(event.standings().indexOfFirst { it.first == team })?.first ?: "Leader"
+            }
+        } else if (standings.isNotEmpty() && event?.arena?.teamObjective != true) {
             PresenceHud.standings(timeLeft, standings, guild)
         } else if (settings.bossbarTitle.isNotBlank()) net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(
             settings.bossbarTitle,
@@ -51,7 +56,12 @@ class DisplayService(
         if (settings.bossbar) {
             val state = bars.getOrPut(kothName) { Bar(BossBar.bossBar(text, progress.coerceIn(0f, 1f), BossBar.Color.RED, BossBar.Overlay.PROGRESS), emptySet(), isPublic) }
             state.bar.name(text); state.bar.progress(progress.coerceIn(0f, 1f))
-            state.bar.color(runCatching { BossBar.Color.valueOf(settings.bossbarColor) }.getOrDefault(BossBar.Color.RED))
+            state.bar.color(when {
+                event?.arena?.teamObjective != true -> runCatching { BossBar.Color.valueOf(settings.bossbarColor) }.getOrDefault(BossBar.Color.RED)
+                contested -> BossBar.Color.RED
+                event.guildScoring -> BossBar.Color.YELLOW
+                else -> BossBar.Color.BLUE
+            })
             state.bar.overlay(runCatching { BossBar.Overlay.valueOf(settings.bossbarOverlay) }.getOrDefault(BossBar.Overlay.PROGRESS))
             Bukkit.getOnlinePlayers().forEach { if (it.uniqueId in desired) state.bar.addViewer(it) else state.bar.removeViewer(it) }
             state.viewers = desired; state.public = isPublic
