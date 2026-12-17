@@ -119,19 +119,37 @@ class KothRewardsGuideTest {
             every { service.canSample(player, tag) } returns true
             every { service.previewTags(player, listOf(tag)) } just Runs
             every { service.previewKothCosmetic(player, any(), any()) } returns true
+            val returns = mutableListOf<Pair<Long,Runnable>>()
+            every { service.previewMenu(player, any(), any(), any()) } answers {
+                thirdArg<Runnable>().run()
+                returns += secondArg<Long>() to arg<Runnable>(3)
+            }
             val guild = mutableListOf<String>()
             val policy = SummitRewards.enable(CosmeticTrack.optIn(ProgressionPolicy(), CosmeticTrack.ArenaScope.SHARED))
             for (rule in policy.releaseChallenges) {
-                SummitPreview.show(player, rule, emptyList(), {}) { guild.add(it) }
+                val resumed = mutableListOf<String>()
+                SummitPreview.show(player, rule, emptyList(), { fail<Unit>("Went back too far") },
+                    { resumed.add(rule.id) }) { guild.add(it) }
                 val actions = (held.captured as ProgressionMenu).actions
                 actions.getValue(20).invoke()
                 verify { registry.get(rule.tag) }
+                assertEquals(48L, returns.single().first)
+                assertTrue(resumed.isEmpty())
+                returns.removeAt(0).second.run()
+                assertEquals(listOf(rule.id), resumed)
                 SummitRewards.previewEffects(rule).indices.forEach { actions.getValue(22 + it).invoke() }
+                assertEquals(SummitRewards.previewEffects(rule).size, returns.size)
+                for ((ticks, resume) in returns) {
+                    assertEquals(if (rule.id == "dynasty") 57L else 40L, ticks)
+                    resume.run()
+                }
+                assertEquals(List(1 + returns.size) { rule.id }, resumed)
+                returns.clear()
             }
             verify(exactly=12) { service.previewTags(player, listOf(tag)) }
             verify(exactly=12) { service.previewKothCosmetic(player, any(), any()) }
             assertEquals(listOf("united", "vanguard", "dynasty"), guild)
-            SummitPreview.show(player, null, emptyList(), {}) { fail<Unit>("Unexpected effect") }
+            SummitPreview.show(player, null, emptyList(), {}, {}) { fail<Unit>("Unexpected effect") }
             assertEquals(setOf(36,44), (held.captured as ProgressionMenu).actions.keys)
             verify(exactly=0) { service.grantTagPersisted(any(), any()) }
         } finally {
@@ -160,6 +178,10 @@ class KothRewardsGuideTest {
             every { Bukkit.getServicesManager() } returns services
             every { services.load(TagService::class.java) } returns cosmetics
             every { cosmetics.previewKothCosmetic(player, any(), any()) } returns true
+            val resume = slot<Runnable>()
+            every { cosmetics.previewMenu(player, any(), any(), capture(resume)) } answers {
+                thirdArg<Runnable>().run()
+            }
             val plugin=mockk<JavaPlugin>(relaxed=true)
             every { plugin.isEnabled } returns true
             val held=slot<InventoryHolder>()
@@ -182,12 +204,32 @@ class KothRewardsGuideTest {
             assertTrue(ui.open(id,"home"))
             assertEquals("KOTH Rewards", last())
             val cosmeticSlots = listOf(21, 23, 25, 30, 32, 34, 39, 41, 43)
-            cosmeticSlots.forEach(::click)
+            cosmeticSlots.forEach {
+                val previous = held.captured
+                click(it)
+                resume.captured.run()
+                assertNotSame(previous, held.captured)
+                assertEquals("KOTH Rewards", last())
+            }
             verifySequence {
                 for (bundle in CosmeticTrack.bundles) {
-                    for (effect in 0..2) cosmetics.previewKothCosmetic(player, bundle.rule.tag, effect)
+                    for (effect in 0..2) {
+                        cosmetics.previewMenu(player, 40L, any(), any())
+                        cosmetics.previewKothCosmetic(player, bundle.rule.tag, effect)
+                    }
                 }
             }
+            val registry = mockk<org.enthusia.tags.TagRegistry>()
+            val tag = mockk<org.enthusia.tags.TagDefinition>()
+            every { cosmetics.registry } returns registry
+            every { registry.get(any()) } returns tag
+            every { cosmetics.canSample(player, tag) } returns true
+            every { cosmetics.previewTags(player, listOf(tag)) } just Runs
+            val previews = (held.captured as ProgressionMenu).rightPreviews
+            assertEquals(3, previews.size)
+            for (show in previews.values) show()
+            verify(exactly = 3) { cosmetics.previewTags(player, listOf(tag)) }
+            verify(exactly = 0) { cosmetics.grantTagPersisted(any(), any()) }
             click(14)
             assertEquals("Your KOTH rewards", last())
             click(45)
@@ -197,6 +239,9 @@ class KothRewardsGuideTest {
             verify(exactly=0) { player.performCommand(any()) }
             verify(exactly=0) { claims.redeem(any(),any()) }
             every { player.hasPermission("enthusiakoth.command") } returns false
+            val count = titles.size
+            resume.captured.run()
+            assertEquals(count, titles.size)
             assertFalse(ui.open(id,"home"))
             assertFalse(ui.open(id,"history"))
         } finally {

@@ -25,6 +25,22 @@ class ProgressionMenuInteractionTest {
         every { event.whoClicked } returns player; every { event.rawSlot } returns 0; every { event.isLeftClick } returns true
     }
     @AfterEach fun cleanup()=unmockkAll()
+    @Test fun `right click only runs the bound preview never a claim`() {
+        val preview = mockk<()->Unit>(relaxed=true)
+        val menu = ProgressionMenu(id,false,mapOf(0 to action),mapOf(0 to preview))
+        every { top.holder } returns menu
+        every { event.isLeftClick } returns false
+        every { event.click } returns org.bukkit.event.inventory.ClickType.RIGHT
+        val next = slot<Runnable>()
+        every { plugin.server.scheduler.runTask(plugin,capture(next)) } returns mockk(relaxed=true)
+        ui.click(event)
+        next.captured.run()
+        verify(exactly=1) { preview() }
+        every { event.click } returns org.bukkit.event.inventory.ClickType.SHIFT_RIGHT
+        ui.click(event)
+        verify(exactly=1) { plugin.server.scheduler.runTask(plugin,any<Runnable>()) }
+        verify(exactly=0) { action() }
+    }
     @Test fun `owner action executes next tick only while same menu remains open`() {
         val scheduled=slot<Runnable>(); every { plugin.server.scheduler.runTask(plugin,capture(scheduled)) } returns mockk(relaxed=true)
         ui.click(event); verify(exactly=0) { action() }; scheduled.captured.run(); verify(exactly=1) { action() }
