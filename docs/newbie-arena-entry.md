@@ -1,13 +1,9 @@
 # Newcomer protection and KOTH admission
 
-A player whose osNewbie protection is active cannot enter the configured bounds of an enabled KOTH arena, even between matches. This uses the same boundary as permanent arena protection (WorldGuard region or native protected region plus capture zone). It does not use the player's rank, newcomer RTP eligibility or playtime and never changes their protection.
+A player whose osNewbie protection is active can enter the arena grounds but cannot enter the capture point. For stationary points this uses the configured scoring shape, height, and custom block footprint, including between matches. A public moving match uses its current point, not a fixed barrier at its origin. The gate does not use the wider WorldGuard, arena protection, or schematic rebuild region and never consumes protection.
 
-Normal movement, teleports and portals are checked at entry. A protected player who logs in inside an arena or would respawn there is sent to a server world spawn outside the arena; the same correction applies to protected vehicle passengers crossing the boundary. Verify that the server has a safe world spawn outside all KOTH arenas before rollout. Existing players can still leave the arena normally.
+Normal movement, teleports and portals are checked on entry. A protected player who logs in inside a capture point or would respawn in one is sent to a world spawn outside all capture points; the same correction applies to protected vehicle passengers crossing a boundary. Existing players can leave normally. The denial goes to private chat at most once every three seconds, so osNewbie can keep its countdown in the action bar.
 
-osNewbie is optional for non-Enthusia installs. When it is installed but cannot answer, KOTH denies new entry rather than assuming protection has ended. No command, permission, arena bounds or saved data changes are required.
+osNewbie is optional on other installations. When it is installed but cannot answer, KOTH denies capture point entry rather than assuming protection has ended. There are no command, permission, arena, or saved data changes.
 
-## Verification before rollout
-
-- With the exact osNewbie build, walk and teleport to an outer part of the arena, away from the capture point; both should be blocked while protection is active.
-- End protection through normal osNewbie behavior, then repeat; both attempts should work immediately.
-- Check a portal, vehicle crossing, and logging in or respawning inside. Check nearby legal routes and any event collectibles in the arena; their placement is not changed.
+Before rollout, verify the in-game WinterFell footprint and that the peppermint remains reachable from outside it. Check a protected player's walk, pearl and player-issued teleport into the capture point and into the allowed arena outskirts, then repeat after protection ends.

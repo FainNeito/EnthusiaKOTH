@@ -40,6 +40,7 @@ import net.badgersmc.ek.infrastructure.persistence.FilePaymentJournal
 import net.badgersmc.ek.infrastructure.persistence.SqlStatsRepository
 import net.badgersmc.ek.infrastructure.protection.RegionProtectionListener
 import net.badgersmc.ek.infrastructure.protection.NewbieArenaEntryListener
+import net.badgersmc.ek.infrastructure.protection.NewbieCapturePoints
 import net.badgersmc.ek.infrastructure.protection.NewbieProtectionLookup
 import net.badgersmc.ek.infrastructure.protection.NewbieProtectionState
 import net.badgersmc.ek.infrastructure.protection.RegionProtectionService
@@ -635,17 +636,18 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         { plugin.server.pluginManager.getPlugin("osNewbie") },
         { plugin.logger.warning(it) },
     )
+    private val newbieCapturePoints = NewbieCapturePoints({ arenas().values }, kothService::allEvents)
     private val newbieArenaEntryListener = NewbieArenaEntryListener(
-        insideArena = regionProtectionService::isProtected,
+        insideCapturePoint = newbieCapturePoints::contains,
         protection = newbieProtection::state,
         safeSpawn = { player ->
             sequenceOf(player.world.spawnLocation)
                 .plus(plugin.server.worlds.asSequence().map { it.spawnLocation })
-                .firstOrNull { !regionProtectionService.isProtected(it) }
+                .firstOrNull { !newbieCapturePoints.contains(it) }
         },
         nextTick = { action -> plugin.server.scheduler.runTask(plugin, Runnable { action() }) },
         notify = { player, state ->
-            player.sendActionBar(langService.msg(if (state == NewbieProtectionState.ACTIVE)
+            player.sendMessage(langService.msg(if (state == NewbieProtectionState.ACTIVE)
                 "protection.newbie_entry" else "protection.newbie_unavailable"))
         },
     ).also { plugin.server.pluginManager.registerEvents(it, plugin) }

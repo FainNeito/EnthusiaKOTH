@@ -32,7 +32,7 @@ class NewbieProtectionLookup(
 
     private fun unavailable(): NewbieProtectionState {
         if (!warned) {
-            warn("Cannot verify osNewbie protection; arena entry is paused until protection can be checked.")
+            warn("Cannot verify osNewbie protection; capture point entry is paused until protection can be checked.")
             warned = true
         }
         return NewbieProtectionState.UNAVAILABLE

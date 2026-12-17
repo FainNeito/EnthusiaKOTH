@@ -27,8 +27,9 @@ class NewbieArenaEntryListenerTest {
     private val notices = mutableListOf<NewbieProtectionState>()
     private var state = NewbieProtectionState.ACTIVE
     private var queries = 0
+    private var now = 0L
     private val guard = NewbieArenaEntryListener(
-        { it.x >= 10 }, { queries++; state }, { outside }, { queued.add(it) }, { _, why -> notices.add(why) },
+        { it.x >= 10 }, { queries++; state }, { outside }, { queued.add(it) }, { _, why -> notices.add(why) }, { now },
     )
 
     @Test fun `only protected entry is stopped and expiry applies immediately`() {
@@ -103,6 +104,18 @@ class NewbieArenaEntryListenerTest {
         assertTrue(into.isCancelled)
         assertFalse(out.isCancelled)
         assertEquals(listOf(NewbieProtectionState.UNAVAILABLE), notices)
+    }
+
+    @Test fun `repeated crossing attempts stay blocked without chat spam`() {
+        repeat(8) {
+            val move = PlayerMoveEvent(player, outside, inside)
+            guard.onMove(move)
+            assertTrue(move.isCancelled)
+        }
+        assertEquals(1, notices.size)
+        now = 3_000_000_000L
+        guard.onMove(PlayerMoveEvent(player, outside, inside))
+        assertEquals(2, notices.size)
     }
 
     interface ProviderContract : Plugin {
