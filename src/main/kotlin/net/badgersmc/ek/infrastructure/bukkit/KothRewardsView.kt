@@ -4,16 +4,16 @@ import net.kyori.adventure.text.Component
 import org.bukkit.Bukkit
 import org.bukkit.Material
 import org.bukkit.entity.Player
-import org.enthusia.tags.TagService
 
 /** Navigation only; ProgressionMenu enforces the viewer, permission and stale-click guards. */
 internal object KothRewardsView {
     fun show(
         player: Player, guide: KothRewardsGuide, cards: List<KothRewardsGuide.Card>,
-        page: (String) -> Unit, rules: () -> Unit,
+        page: (String) -> Unit, rules: () -> Unit, resume: () -> Unit,
     ) {
         val actions = mutableMapOf<Int, () -> Unit>()
-        val holder = ProgressionMenu(player.uniqueId, false, actions)
+        val previews = mutableMapOf<Int, () -> Unit>()
+        val holder = ProgressionMenu(player.uniqueId, false, actions, previews)
         val inv = Bukkit.createInventory(holder, 54, MenuStyle.title("KOTH Rewards"))
         holder.backing = inv
         fun button(slot: Int, icon: Material, name: String, lore: List<String> = emptyList(), action: (() -> Unit)? = null) {
@@ -43,17 +43,13 @@ internal object KothRewardsView {
                     }
                 }
             }
-            inv.setItem(card.slot, MenuStyle.item(card.material, MenuStyle.hint(card.name), lore, card.earned))
+            if (card.effectIndex == null) previews[card.slot] = { KothPreview.tag(player, card.tagId, resume) }
+            val hints = if (card.effectIndex == null) lore + MenuStyle.hint("Right-click to preview in chat") else lore
+            inv.setItem(card.slot, MenuStyle.item(card.material, MenuStyle.hint(card.name), hints, card.earned))
             actions[card.slot] = {
                 val index = card.effectIndex
                 when {
-                    index != null -> {
-                        val shown = runCatching {
-                            Bukkit.getServicesManager().load(TagService::class.java)
-                                ?.previewKothCosmetic(player, card.tagId, index) == true
-                        }.getOrDefault(false)
-                        if (!shown) player.sendMessage(MenuStyle.text("Cosmetic preview is unavailable."))
-                    }
+                    index != null -> KothPreview.cosmetic(player, card.tagId, index, resume)
                     card.earned -> page("claims")
                     else -> rules()
                 }

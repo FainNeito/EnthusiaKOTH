@@ -79,3 +79,9 @@ From 88a1790, keep scoring and visibility rules unchanged. Use the configured pr
 
 Two focused failures before implementation covered raw tag clipping and the missing rules template. Reviewed the HUD, sidebar, capture and overtime paths. Tested Guild, Solo, Blitz, Unicode clipping, RGB endpoints, action isolation and overtime labels. Offline JDK 21 Gradle test shadowJar passed (791 tests, 0 failures, 0 errors, 2 skipped). Confirmed bundled language file and PresenceHud in the shaded jar. No client visual check, staging or deployment.
 Review follow-up: plain ampersand and mixed section-code / MiniMessage regression failed before the label correction. Both focused test classes passed afterward (7 tests). The above 791-test run predates this follow-up. See PR CI for the final suite.
+
+## Return to the KOTH reward preview - 2026-12-17
+
+From 2903179, pair the KOTH menu with EnthusiaTags' guarded preview return. A challenge tag previews in chat, and each tag, cosmetic or private guild sample returns to its original detail page. In the classic grid, right-click a tag to preview; left-click still opens rules or claims. Re-check the player, permission and current challenge before rebuilding. An older Tags provider can still show its original sample; it does not provide the new return behavior. No new command or award.
+
+Private Leaf 26.3, two non-op Java protocol players via /rewards: 12 split tags and 15 effects, then 3 classic tags and 9 effects. Each returned once to the same view with no viewer sample sent to the nearby observer. Verified the single private chat line matched the rendered tag frame, the previous left-click rules action, shift-right rejection and cancellation after navigating away. Automated packet tests, not a native visual check or release.

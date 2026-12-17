@@ -25,7 +25,8 @@ import org.bukkit.plugin.java.JavaPlugin
 
 internal data class MenuEntry(val icon:Material, val name:Component, val lore:List<Component>, val glow:Boolean=false)
 
-internal class ProgressionMenu(val owner:java.util.UUID, val staff:Boolean, val actions:Map<Int,()->Unit>):InventoryHolder {
+internal class ProgressionMenu(val owner:java.util.UUID, val staff:Boolean, val actions:Map<Int,()->Unit>,
+                               val rightPreviews:Map<Int,()->Unit> = emptyMap()):InventoryHolder {
     lateinit var backing:Inventory
     override fun getInventory() = backing
 }
@@ -59,7 +60,12 @@ class ProgressionController(
                     if (reward.soloVaultMoney > 0) add(line("$family solo", reward.soloVaultMoney))
                 }
         }
-        SummitPreview.show(player, rule, payouts, back) { id ->
+        SummitPreview.show(player, rule, payouts, back, resume = {
+            if (rule != null && canResume(player)) {
+                val policy = settings.policy()
+                if (SummitRewards.active(policy) && rule in policy.releaseChallenges) preview(player, rule, back)
+            }
+        }) { id ->
             when (id) {
                 "united" -> player.sendMessage(unitedMessage("Your guild", Component.text("WinterFell")))
                 "vanguard" -> player.sendMessage(vanguardMessage(player, "your guild"))
@@ -167,6 +173,9 @@ class ProgressionController(
         }
     }
 
+    private fun canResume(player: Player) = plugin.isEnabled && player.isOnline &&
+        Bukkit.getPlayer(player.uniqueId) === player && player.hasPermission("enthusiakoth.command")
+
     private fun rewardsGuide(player: Player) {
         val policy = settings.policy()
         if (SummitRewards.active(policy)) {
@@ -178,7 +187,8 @@ class ProgressionController(
         val progress = if (policy.cosmeticTrack) store.progress(player.uniqueId).orEmpty() else emptyMap()
         KothRewardsView.show(player, guide, guide.cards(progress, receipts),
             page = { open(player, it, fromGuide = true) },
-            rules = { player.closeInventory(); showEligibility(player) })
+            rules = { player.closeInventory(); showEligibility(player) },
+            resume = { if (canResume(player) && !SummitRewards.active(settings.policy())) rewardsGuide(player) })
     }
 
     // Match the physical center used for progression. Repeating a mode or alias is not a new hill.
@@ -461,8 +471,12 @@ class ProgressionController(
         event.isCancelled=true
         val player=event.whoClicked as? Player ?: return
         if(player.uniqueId!=holder.owner || (holder.staff && !player.hasPermission("enthusiakoth.admin"))) { player.closeInventory(); return }
-        if(event.clickedInventory!=event.view.topInventory || !event.isLeftClick || !player.hasPermission("enthusiakoth.command")) return
-        val action=holder.actions[event.rawSlot] ?: return
+        if(event.clickedInventory!=event.view.topInventory || !player.hasPermission("enthusiakoth.command")) return
+        val action = when {
+            event.isLeftClick -> holder.actions[event.rawSlot]
+            event.click == org.bukkit.event.inventory.ClickType.RIGHT -> holder.rightPreviews[event.rawSlot]
+            else -> null
+        } ?: return
         plugin.server.scheduler.runTask(plugin,Runnable {
             if(plugin.isEnabled && player.isOnline && player.hasPermission("enthusiakoth.command") &&
                 player.openInventory.topInventory.holder===holder && (!holder.staff || player.hasPermission("enthusiakoth.admin"))) action()
