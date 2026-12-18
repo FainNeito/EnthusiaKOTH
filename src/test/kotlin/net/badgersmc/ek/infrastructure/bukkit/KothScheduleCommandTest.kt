@@ -95,6 +95,20 @@ class KothScheduleCommandTest {
         assertTrue("paused" in locked && "Next automatic" !in locked && "entry_time" !in locked)
     }
 
+    @Test fun playerScheduleShowsAllFourBlitzRulesAndFixedStartTimes() {
+        val day = friday.atZone(zone).toLocalDate().plusDays(1)
+        val start = day.atTime(13, 0).atZone(zone).toInstant()
+        val rules = listOf(BlitzRule.SOLO_HOLD, BlitzRule.GUILD_CONTROL, BlitzRule.SOLO_PRESENCE, BlitzRule.GUILD_PRESENCE)
+        val custom = base.copy(schedule = base.schedule.copy(
+            blitz = base.schedule.blitz.copy(breakSeconds = 10),
+            weekly = weekly.copy(times = listOf(LocalTime.of(13, 0)), blitzRotationFrom = day,
+                blitzRotation = mapOf(DayOfWeek.SATURDAY to rules))))
+        val display = view(start.minusSeconds(1), custom)
+        listOf("13:00", "13:05", "13:10", "13:15").zip(rules).forEach { (time, rule) ->
+            assertTrue("$time \u2022 Blitz \u2022 ${rule.label}" in display, display)
+        }
+    }
+
     @Test fun blitzStartsAtItsOwnCutoverAndDoesNotExposeAnInternalRoundId() {
         val first = view(friday.minusSeconds(60))
         assertTrue("Fri, Dec 18 2026 at 1:00 PM EST" in first && "1m" in first, first)

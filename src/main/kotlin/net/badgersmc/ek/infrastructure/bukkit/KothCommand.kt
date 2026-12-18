@@ -635,9 +635,9 @@ class KothCommand(
             occurrences.forEach { occurrence ->
                 val slotTime = occurrence.instant.atZone(zone).format(time)
                 val round = BlitzRound.parse(occurrence.id)
-                val label = if (round != null) "$slotTime · Blitz · " + (round.rule(cfg.schedule.weekly)?.label
+                val label = if (round != null) "$slotTime • Blitz • " + (round.rule(cfg.schedule.weekly)?.label
                     ?: if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild")
-                else "$slotTime · " + if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild"
+                else "$slotTime • " + if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild"
                 sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to label))
                 if (staffIds) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
             }
