@@ -270,6 +270,8 @@ blitz:
   final_round: "<prefix><color:#fff6e0>Final blitz round, <rounds> of <rounds>, at <color:#ffcf1f><arena><color:#fff6e0>. Make it count."
 
 protection:
+  newbie_entry: "<shadow:#000000:1><color:#ffd0c6>You can enter the KOTH capture point once your newbie protection ends."
+  newbie_unavailable: "<shadow:#000000:1><color:#ffd0c6>KOTH capture point entry is temporarily unavailable. Try again shortly."
   no_break: "<shadow:#000000:1><color:#ff8f82>You cannot break blocks inside the active KOTH zone!"
   no_place: "<shadow:#000000:1><color:#ff8f82>You cannot place blocks inside the active KOTH zone!"
   protected: "<shadow:#000000:1><color:#ff8f82>This KOTH arena is protected."

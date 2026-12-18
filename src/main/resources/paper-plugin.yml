@@ -7,6 +7,10 @@ description: Modular KOTH framework for Enthusia, powered by Nexus.
 
 dependencies:
   server:
+    osNewbie:
+      load: BEFORE
+      required: false
+      join-classpath: false
     EnthusiaAdvancements:
       load: BEFORE
       required: false
