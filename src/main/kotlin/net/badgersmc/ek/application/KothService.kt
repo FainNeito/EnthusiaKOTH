@@ -51,6 +51,7 @@ data class QueuedEvent(
     val state: QueuedEventState = QueuedEventState.READY,
     val occurrenceId: String? = null,
     val activationId: UUID? = null,
+    val blitzRule: net.badgersmc.ek.config.BlitzRule? = null,
 )
 
 internal data class CaptureControlStep(
@@ -167,8 +168,8 @@ class KothService(
             event.resolution = MatchResolution()
         }
         val blitz = BlitzRound.parse(event.occurrenceId) != null
-        event.presenceScoring = !event.arena.teamObjective && (cfg.presenceScoring || (cfg.guildPresence && !blitz && !event.isPrivateTest &&
-            event.source != EventKind.PRIVATE_TEST && event.guildScoring))
+        event.presenceScoring = event.blitzRule?.presence ?: (!event.arena.teamObjective && (cfg.presenceScoring || (cfg.guildPresence && !blitz && !event.isPrivateTest &&
+            event.source != EventKind.PRIVATE_TEST && event.guildScoring)))
         event.overtimeEnabled = (event.presenceScoring || event.resolution != null || cfg.conquestOvertime) && !blitz
         val policy = cfg.rewardProtection.ordinaryRound()
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
@@ -460,7 +461,8 @@ class KothService(
         check(checkRewardedStart(event.arena, event.source)) { "Rewarded queued start readiness changed" }
         event.state = EventState.ACTIVE
         initializeMatch(event, cfg)
-        if (!recovered && cfg.schedule.weekly?.pioneerMode != null && event.occurrenceId?.startsWith("weekly:blitz:") == true) {
+        if (!recovered && event.occurrenceId?.startsWith("weekly:blitz:") == true &&
+            BlitzRound.parse(event.occurrenceId)?.pioneerSeries(cfg.schedule.weekly) == true) {
             runActivationStep(event, "Blitz Pioneer registration") {
                 if (stats.blitzPioneer.title == null) {
                     val state = queueStore as? ScheduleStateStore
@@ -626,7 +628,7 @@ class KothService(
             return
         }
         overtime?.requestFinalRecheck(now)?.let { due -> recheckHold(event, overtime, due) }
-        if (!event.presenceScoring && overtime == null && !arena.family.equals("score", true) && !arena.family.equals("moving", true) && !arena.family.equals("conquest", true) &&
+        if (event.blitzRule == null && !event.presenceScoring && overtime == null && !arena.family.equals("score", true) && !arena.family.equals("moving", true) && !arena.family.equals("conquest", true) &&
             controller != null && (event.scores[controller] ?: 0.0) >= arena.captureSeconds) {
             finishEvent(event, controller)
             return
@@ -740,7 +742,9 @@ class KothService(
 
     private fun tickCaptureProgress(event: KothEvent, arena: KothArena) {
         val controller = event.currentController ?: return
-        val next = min(arena.captureSeconds.toDouble(), (event.scores[controller] ?: 0.0) + 1.0)
+        val gained = (event.scores[controller] ?: 0.0) + 1.0
+        val next = if (event.blitzRule == net.badgersmc.ek.config.BlitzRule.SOLO_HOLD) gained
+            else min(arena.captureSeconds.toDouble(), gained)
         event.scores[controller] = next
         val secondsLeft = arena.captureSeconds - next.toInt()
         if (secondsLeft > 0 && secondsLeft % 30 == 0) {
@@ -1245,6 +1249,8 @@ class KothService(
             scheduledAt = scheduledAt,
             teamMode = if (arena.ignoreFactions) TeamMode.SOLO else teamMode,
             occurrenceId = occurrenceId,
+            blitzRule = if (kind == EventKind.SCHEDULED) BlitzRound.parse(occurrenceId)?.rule(cfgLoader().schedule.weekly)
+                else null,
         )
         eventQueue += queued
         if (!persistQueue()) {
@@ -1338,7 +1344,9 @@ class KothService(
         if (cfg.schedule.weekly == null && next.occurrenceId?.startsWith("weekly:") != true) return false
         if (now < next.scheduledAt) return true
         val item = ScheduledOccurrence(next.occurrenceId.orEmpty(), next.arenaId, next.scheduledAt, next.teamMode)
-        if (WeeklyCalendar.admits(cfg, item, now) && (arena == null || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
+        val preset = BlitzRound.parse(item.id)?.rule(cfg.schedule.weekly)
+        if (preset == next.blitzRule && WeeklyCalendar.admits(cfg, item, now) &&
+            (arena == null || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
         logger("Skipping fenced KOTH slot ${next.occurrenceId} at ${next.scheduledAt}", null)
         removeInvalidQueued(next)
         return true
@@ -1388,7 +1396,8 @@ class KothService(
             next.scheduledAt.plusSeconds(arena.durationSeconds.toLong())
         else live.plusSeconds(arena.durationSeconds.toLong())
         if (live >= end) return false
-        val objective = TeamObjectives.route(arena, next.teamMode, cfg.teamObjectives && next.startSource != EventKind.PRIVATE_TEST)
+        val objective = next.blitzRule?.let { BlitzRound.objective(arena, it) }
+            ?: TeamObjectives.route(arena, next.teamMode, cfg.teamObjectives && next.startSource != EventKind.PRIVATE_TEST)
         val regular = next.startSource == EventKind.SCHEDULED && blitzRound == null
         val event = KothEvent(
             id = activationId,
@@ -1403,6 +1412,7 @@ class KothService(
             source = next.startSource,
             occurrenceId = next.occurrenceId,
         )
+        event.blitzRule = next.blitzRule
         activeEvent = event
         activateQueuedEvent(event, cfg, recovered)
         if (blitzRound != null && event.state == EventState.ACTIVE && !recovered) {

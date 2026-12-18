@@ -1,6 +1,8 @@
 package net.badgersmc.ek.application
 
 import net.badgersmc.ek.config.BlitzConfig
+import net.badgersmc.ek.config.BlitzRule
+import net.badgersmc.ek.config.WeeklySchedule
 import net.badgersmc.ek.domain.KothArena
 import java.time.LocalDate
 import java.time.LocalTime
@@ -18,6 +20,14 @@ data class BlitzRound(
 
     val isFirst: Boolean get() = round == 1
     val isLast: Boolean get() = round == rounds
+
+    fun rule(weekly: WeeklySchedule?): BlitzRule? = weekly?.blitzPlan(date)?.getOrNull(round - 1)
+
+    fun pioneerSeries(weekly: WeeklySchedule?): Boolean {
+        val mode = weekly?.pioneerMode ?: return false
+        val plan = weekly.blitzPlan(date) ?: return true
+        return plan.distinct().singleOrNull()?.team == mode
+    }
 
     companion object {
         private val PATTERN = Regex("^blitz:(\\d{4}-\\d{2}-\\d{2}):(\\d+):(\\d{2})(\\d{2}):r(\\d+)of(\\d+):(.+):(-?\\d+)$")
@@ -51,6 +61,12 @@ data class BlitzRound(
             now.isBefore(start) -> Status.UPCOMING
             now.isBefore(start.plusSeconds(roundSeconds.toLong())) && running -> Status.LIVE
             else -> Status.DONE
+        }
+
+        internal fun objective(arena: KothArena, rule: BlitzRule): KothArena {
+            val base = arena.copy(alliesHelp = false)
+            return if (rule.presence) base.copy(teamObjective = false)
+            else TeamObjectives.route(base, rule.team, enabled = true)
         }
 
         /** Blitz rounds are shorter than the arena's own match; the capture can never outlast the round. */

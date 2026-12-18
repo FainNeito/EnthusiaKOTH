@@ -1,6 +1,7 @@
 package net.badgersmc.ek.domain
 
 import net.badgersmc.ek.application.PaymentReceipt
+import net.badgersmc.ek.config.BlitzRule
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -47,14 +48,16 @@ data class KothEvent(
     /** Regulation endsAt never moves. Active views include a single bounded tiebreak if one opens. */
     internal var overtimeEnabled: Boolean = false
     internal var presenceScoring: Boolean = false
+    internal var blitzRule: BlitzRule? = null
     internal val guildScoring get() = teamMode == TeamMode.GUILD && !arena.ignoreFactions
     internal val scoringLabel get() = when {
+        blitzRule != null -> checkNotNull(blitzRule).label
         arena.teamObjective -> if (guildScoring) "Guild Conquest" else "Solo Capture"
         guildScoring -> "Guild KOTH"
         else -> "Solo KOTH"
     }
     internal val openingLabel: String get() {
-        val type = if (arena.teamObjective) scoringLabel else {
+        val type = if (arena.teamObjective || blitzRule != null) scoringLabel else {
             val family = arena.family.replace('-', ' ').replace('_', ' ').trim().replaceFirstChar { it.uppercaseChar() }
             "$scoringLabel • $family"
         }

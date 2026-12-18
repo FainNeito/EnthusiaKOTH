@@ -1,5 +1,6 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import net.badgersmc.ek.config.BlitzRule
 import net.badgersmc.ek.config.WeeklySchedule
 import net.badgersmc.ek.domain.TeamMode
 import org.bukkit.configuration.file.FileConfiguration
@@ -54,8 +55,36 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
         require(it is Int || it is Long) { "$seedKey must be an integer" }
         config.getLong(seedKey)
     }
+    val rotationKey = "$section.blitz-rotation"
+    val fromKey = "$section.blitz-rotation-from"
+    require(config.contains(rotationKey) == config.contains(fromKey)) {
+        "$rotationKey and $fromKey must be configured together"
+    }
+    val roundPlans = config.getConfigurationSection(rotationKey)?.let { section ->
+        val keys = section.getKeys(false)
+        require(keys == days.map { it.name.lowercase() }.toSet()) {
+            "$rotationKey needs exactly the configured Blitz weekdays (lowercase)"
+        }
+        days.associateWith { day ->
+            val key = "$rotationKey.${day.name.lowercase()}"
+            val rounds = config.getList(key).orEmpty()
+            require(rounds.size == config.getInt("schedule.blitz.rounds", 4).coerceIn(1, 48) &&
+                rounds.all { it is String }) { "$key must contain one explicit rule per round" }
+            rounds.map { BlitzRule.valueOf(it.toString().trim().uppercase()) }
+        }
+    }.orEmpty()
+    val rotationFrom = if (config.contains(fromKey)) {
+        val date = config.getString(fromKey)?.takeIf { config.isString(fromKey) }
+        requireNotNull(date?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }) {
+            "$fromKey must be a quoted yyyy-MM-dd date"
+        }
+    } else null
+    require(!config.contains(rotationKey) || roundPlans.isNotEmpty() && rotationFrom != null &&
+        rotationFrom >= blitz.atZone(zone).toLocalDate() && rotationFrom.dayOfWeek in days) {
+        "$fromKey must be a Blitz date on or after the original launch"
+    }
     val profile = WeeklySchedule(normal, blitz, times, entries("$section.normal-arenas"), config.getBoolean(moving),
-        normalModeSeed = seed)
+        normalModeSeed = seed, blitzRotationFrom = rotationFrom, blitzRotation = roundPlans)
     val arenas = ArenaConfigLoader.load(config)
     if (seed != null) {
         val venue = profile.normalArenas.singleOrNull()?.let(arenas::get)
@@ -72,6 +101,13 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
         require(arena.captureFootprint == null || arena.fixedFootprint() != null) {
             "Weekly roster arena '$id' has an invalid or non-static capture-footprint"
         }
+    }
+    if (roundPlans.isNotEmpty()) {
+        require(config.getBoolean("match-resolution.enabled")) { "$rotationKey requires objective resolution" }
+        require(rotation.all { id ->
+            val arena = arenas.getValue(id)
+            !arena.ignoreFactions && arena.family.lowercase() in setOf("conquest", "capture")
+        }) { "$rotationKey requires static capture/conquest venues with both team modes" }
     }
     val locations = rotation.map { id ->
         val venue = arenas.getValue(id)
@@ -109,6 +145,9 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
             !(mode == TeamMode.GUILD && a.ignoreFactions)) {
             "Blitz venue '$id' cannot support the configured $mode series"
         }
+    }
+    require(roundPlans.isEmpty() || roundPlans.values.any { plan -> plan.distinct().singleOrNull()?.team == mode }) {
+        "$rotationKey must preserve at least one uniform $mode Pioneer series per week"
     }
     return profile.copy(pioneerMode = mode)
 }

@@ -634,9 +634,10 @@ class KothCommand(
             sender.sendMessage(lang.arenaMsg("command.schedule.entry", "name" to name.arenaComponent()))
             occurrences.forEach { occurrence ->
                 val slotTime = occurrence.instant.atZone(zone).format(time)
-                val label = if (cfg.schedule.weekly?.normalModeSeed != null && BlitzRound.parse(occurrence.id) == null) {
-                    "$slotTime · " + if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild"
-                } else slotTime
+                val round = BlitzRound.parse(occurrence.id)
+                val label = if (round != null) "$slotTime · Blitz · " + (round.rule(cfg.schedule.weekly)?.label
+                    ?: if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild")
+                else "$slotTime · " + if (occurrence.teamMode == TeamMode.SOLO) "Solo" else "Guild"
                 sender.sendMessage(lang.msg("command.schedule.entry_time", "time" to label))
                 if (staffIds) sender.sendMessage(lang.msg("crown.schedule-id", "mode" to occurrence.teamMode.toString(), "id" to occurrence.id))
             }
@@ -656,12 +657,22 @@ class KothCommand(
         val now = java.time.Instant.now()
         val first = rounds.first().instant.atZone(zone)
         sender.sendMessage(lang.msg("command.blitz.header"))
-        cfg.schedule.weekly?.pioneerMode?.takeIf { stats.blitzPioneer.title == null }?.let { mode ->
+        val firstRound = BlitzRound.parse(rounds.first().id)
+        val explicitPlan = firstRound?.rule(cfg.schedule.weekly) != null
+        cfg.schedule.weekly?.pioneerMode?.takeIf {
+            stats.blitzPioneer.title == null && firstRound?.pioneerSeries(cfg.schedule.weekly) == true
+        }?.let { mode ->
             val kind = if (mode == TeamMode.GUILD) "Guild" else "Solo"
             sender.sendMessage(MenuStyle.hint("Blitz Pioneer  |  $kind: every round must be ranked."))
             sender.sendMessage(MenuStyle.text("Most rounds won. Ties go to the latest round win among tied leaders."))
         }
-        if (cfg.presenceScoring) {
+        if (explicitPlan && firstRound?.pioneerSeries(cfg.schedule.weekly) != true && cfg.schedule.weekly?.pioneerMode != null)
+            sender.sendMessage(MenuStyle.hint("This series is not a Blitz Pioneer qualifier."))
+        if (explicitPlan) {
+            val start = first.format(DateTimeFormatter.ofPattern("EEEE HH:mm z", Locale.ENGLISH))
+            sender.sendMessage(MenuStyle.text("$start · ${firstRound!!.rounds} rounds of ${formatTime(cfg.schedule.blitz.roundSeconds.toLong())}" +
+                " · ${formatTime(cfg.schedule.blitz.breakSeconds.toLong())} breaks · No overtime"))
+        } else if (cfg.presenceScoring) {
             val start = first.format(DateTimeFormatter.ofPattern("EEEE HH:mm z", java.util.Locale.ENGLISH))
             val length = formatTime(cfg.schedule.blitz.roundSeconds.toLong())
             sender.sendMessage(MenuStyle.text("$start • ${rounds.size} rounds of $length • 1 point/s on the hill • No overtime"))
@@ -673,8 +684,11 @@ class KothCommand(
         rounds.forEachIndexed { index, occurrence ->
             val state = net.badgersmc.ek.application.BlitzRound.status(now, occurrence.instant, cfg.schedule.blitz.roundSeconds,
                 kothService.isOccurrenceLive(occurrence.id)).name.lowercase()
-            sender.sendMessage(lang.arenaMsg("command.blitz.round_$state", "round" to (index + 1).toString(),
-                "arena" to (arenas()[occurrence.arenaId]?.name ?: occurrence.arenaId).arenaComponent(),
+            val round = BlitzRound.parse(occurrence.id)
+            val preset = round?.rule(cfg.schedule.weekly)
+            val arena = (arenas()[occurrence.arenaId]?.name ?: occurrence.arenaId).arenaComponent()
+            sender.sendMessage(lang.arenaMsg("command.blitz.round_$state", "round" to (round?.round ?: index + 1).toString(),
+                "arena" to if (preset == null) arena else arena.append(MenuStyle.hint(" · ${preset.label}")),
                 "time" to occurrence.instant.atZone(zone).format(DateTimeFormatter.ofPattern("HH:mm"))))
         }
     }

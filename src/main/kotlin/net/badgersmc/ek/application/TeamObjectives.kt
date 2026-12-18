@@ -40,7 +40,8 @@ internal object TeamObjectives {
     }
 
     fun incompleteHold(event: KothEvent) = event.arena.teamObjective && !event.guildScoring &&
-        (event.currentController?.let { event.scores[it] } ?: 0.0) < event.arena.captureSeconds
+        (if (event.blitzRule == net.badgersmc.ek.config.BlitzRule.SOLO_HOLD) event.scores.values.maxOrNull() ?: 0.0
+         else event.currentController?.let { event.scores[it] } ?: 0.0) < event.arena.captureSeconds
 
     fun score(event: KothEvent, sides: List<TeamId>, count: Int) {
         val holder = sides.singleOrNull()
@@ -60,7 +61,9 @@ internal object TeamObjectives {
         val detail = if (event.guildScoring)
             (if (event.arena.alliesHelp) "Allies can help the controlling guild. "
              else "Score while your guild controls the hill alone. ") + "Contests freeze points. Highest score wins."
-        else "Control the hill for " + event.arena.captureSeconds + "s to win. Contests pause progress. " +
+        else (if (event.blitzRule == net.badgersmc.ek.config.BlitzRule.SOLO_HOLD)
+            "Highest hold at the buzzer wins (minimum ${event.arena.captureSeconds}s). Contests pause progress. "
+        else "Control the hill for ${event.arena.captureSeconds}s to win. Contests pause progress. ") +
             "Lose " + points(event.arena.decayPerSecond) + "s per second off the hill."
         return label(event).append(Component.text(" • " + detail, WHITE))
     }
@@ -72,7 +75,9 @@ internal object TeamObjectives {
             }.ifEmpty { "Hill open" }
         } else {
             event.currentController?.let {
-                name(it) + " " + points(event.scores[it] ?: 0.0) + "/" + event.arena.captureSeconds + "s"
+                val score = points(event.scores[it] ?: 0.0)
+                name(it) + " " + if (event.blitzRule == net.badgersmc.ek.config.BlitzRule.SOLO_HOLD) "${score}s held"
+                    else "$score/${event.arena.captureSeconds}s"
             } ?: if (contested) "No holder" else "Hill open"
         }
         val title = label(event).append(Component.text(" • " + clock + " • " + detail, WHITE))

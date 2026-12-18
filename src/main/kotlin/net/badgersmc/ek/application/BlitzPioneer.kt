@@ -68,9 +68,18 @@ internal class OfficialBlitzRound private constructor(
                     (mode == TeamMode.SOLO && a.family.equals("conquest", true)) ||
                     (mode == TeamMode.GUILD && a.ignoreFactions)) return null
             }
+            // Mixed modes and mixed objectives are exhibition series, never a first-title race.
+            val declared = weekly.blitzPlan(round.date)
+            val uniform = declared?.distinct()?.singleOrNull()
+            if (declared != null && uniform?.team != mode) return null
             val slot = plan[round.round - 1]
             val arena = cfg.arenas.getValue(slot.arenaId)
-            val expectedFamily = if (cfg.teamObjectives && arena.family.lowercase() in setOf("capture","conquest"))
+            val expectedFamily = if (uniform != null) {
+                if (event.blitzRule != uniform || event.presenceScoring != uniform.presence) return null
+                val expected = BlitzRound.objective(BlitzRound.apply(event.arena, blitz), uniform)
+                if (event.arena.teamObjective != expected.teamObjective || event.arena.alliesHelp) return null
+                if (uniform.presence) arena.family else if (mode == TeamMode.GUILD) "conquest" else "capture"
+            } else if (cfg.teamObjectives && arena.family.lowercase() in setOf("capture","conquest"))
                 if (mode == TeamMode.GUILD) "conquest" else "capture"
             else arena.family
             if (slot.id != event.occurrenceId || slot.arenaId != event.arena.id ||
@@ -82,6 +91,7 @@ internal class OfficialBlitzRound private constructor(
             val text = buildString {
                 appendLine("v1/$mode/${cfg.schedule.zone}/${blitz.roundSeconds}/${blitz.captureSeconds}/${blitz.breakSeconds}")
                 if (cfg.teamObjectives) appendLine("team-objectives-v1")
+                if (uniform != null) appendLine("explicit-blitz-rule-v1/$uniform")
                 appendLine(protection)
                 appendLine(cfg.fairness)
                 for (entry in plan) {

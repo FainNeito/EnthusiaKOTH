@@ -52,6 +52,38 @@ class WeeklyScheduleLoaderTest {
         }
     }
 
+    @Test fun explicitBlitzPlansRequireCompleteSafeWeekAndKeepTheOriginalLaunch() {
+        val friday = listOf("GUILD_CONTROL", "SOLO_HOLD", "GUILD_PRESENCE", "SOLO_PRESENCE")
+        val sunday = List(4) { "GUILD_CONTROL" }
+        val input = profile().apply {
+            set("schedule.blitz.arenas", listOf("plain"))
+            set("schedule.weekly.blitz-pioneer-mode", "GUILD")
+            set("match-resolution.enabled", true)
+            set("reward-protection.enabled", true)
+            set("schedule.weekly.blitz-rotation-from", "2026-12-19")
+            set("schedule.weekly.blitz-rotation.friday", friday)
+            set("schedule.weekly.blitz-rotation.saturday", friday.reversed())
+            set("schedule.weekly.blitz-rotation.sunday", sunday)
+        }
+        fun read() = requireNotNull(ScheduleConfigLoader.load(input, eastern).weekly)
+        assertEquals(Instant.parse("2026-12-18T18:00:00Z"), read().blitzFrom)
+        assertNull(read().blitzPlan(LocalDate.parse("2026-12-18")))
+        assertEquals(friday.reversed(), read().blitzPlan(LocalDate.parse("2026-12-19"))!!.map { it.name })
+        for ((key, bad) in listOf(
+            "schedule.weekly.blitz-rotation.saturday" to listOf("GUILD_CONTROL"),
+            "schedule.weekly.blitz-rotation.saturday" to List(4) { "MOVING" },
+            "schedule.weekly.blitz-rotation.sunday" to friday,
+            "schedule.weekly.blitz-rotation-from" to "2026-12-17",
+            "match-resolution.enabled" to false,
+            "arenas.plain.ignore-factions" to true,
+        )) {
+            val old = input.get(key)
+            input.set(key, bad)
+            assertThrows(IllegalArgumentException::class.java, { read() }, key)
+            input.set(key, old)
+        }
+    }
+
     @Test fun legacyAndNewDefaultStayOff() {
         val default = YamlConfiguration.loadConfiguration(java.io.File("src/main/resources/config.yml"))
         for (cfg in listOf(default, YamlConfiguration())) {

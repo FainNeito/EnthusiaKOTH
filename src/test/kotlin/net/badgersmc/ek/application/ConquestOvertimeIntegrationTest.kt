@@ -97,7 +97,8 @@ class ConquestOvertimeIntegrationTest {
     }
 
     private fun start(settings: KothArena = arena, teamMode: TeamMode = TeamMode.GUILD, sink: MatchProgressionSink? = null,
-                      blitz: Boolean = false, audit: RewardProtectionStore = store, receipt: PaymentReceipt? = null) {
+                      blitz: Boolean = false, audit: RewardProtectionStore = store, receipt: PaymentReceipt? = null,
+                      preset: BlitzRule? = null) {
         val journal = SqlLegacyRewardJournal(SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("payout.db") }).also { it.init() }
         service = KothService(
             cfgLoader = { cfg }, stats = stats, economy = mockk(relaxed = true), guilds = guilds,
@@ -110,7 +111,11 @@ class ConquestOvertimeIntegrationTest {
             scheduleSound = { ticks, play -> sounds += ticks to play }, progressionSink = sink,
             progressionPolicy = { ProgressionPolicy(enabled = sink != null, minimumScoringSeconds = 1) },
         )
-        if (blitz) {
+        if (preset != null) {
+            val slot = WeeklyCalendar.occurrences(cfg, now.atZone(ZoneOffset.UTC).toLocalDate()).first()
+            assertTrue(service.queueStart(settings, EventKind.SCHEDULED, slot.instant, slot.teamMode, slot.id))
+            service.processQueue()
+        } else if (blitz) {
             assertTrue(service.queueStart(settings, EventKind.SCHEDULED, now, teamMode, "blitz:2026-12-12:0:1500:r1of3:koth2:0"))
             service.processQueue()
         } else assertTrue(service.startEvent(settings, teamMode = teamMode, paymentReceipt = receipt))
@@ -137,6 +142,28 @@ class ConquestOvertimeIntegrationTest {
             stats.recordWin(any(), any(), any(), any())
             stats.recordRecognition(any(), any(), any())
         }
+    }
+
+    @Test fun explicitSoloHoldDoesNotEndEarlyAndKeepsItsSoloRewardType() {
+        val day = now.atZone(ZoneOffset.UTC).toLocalDate()
+        cfg = cfg.copy(matchResolution = true, presenceScoring = true,
+            arenas = mapOf(arena.id to ArenaConfig(family = arena.family)),
+            schedule = ScheduleConfig(enabled = true, zone = ZoneOffset.UTC,
+                weekly = WeeklySchedule(now.minusSeconds(86400), now, listOf(LocalTime.of(20, 0)),
+                    listOf(arena.id), blitzRotationFrom = day,
+                    blitzRotation = mapOf(day.dayOfWeek to List(4) { BlitzRule.SOLO_HOLD })),
+                blitz = BlitzConfig(enabled = true, days = setOf(day.dayOfWeek), arenas = listOf(arena.id),
+                    roundSeconds = 300, breakSeconds = 10, captureSeconds = 3)))
+        start(settings = arena.copy(captureSpeedBonuses = emptyMap()), preset = BlitzRule.SOLO_HOLD)
+        for (offset in -8L..-1L) {
+            sample(offset, alice)
+            assertSame(event, service.activeEvent)
+        }
+        assertTrue((event.scores.values.singleOrNull() ?: 0.0) >= 3)
+        sample(0, alice)
+        assertNull(service.activeEvent)
+        assertEquals(TeamMode.SOLO, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.mode)
+        verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
     }
 
     @Test fun `WinterFell tie stays live, resets, and pays exactly one bank once without changing points`() {
