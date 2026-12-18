@@ -805,7 +805,7 @@ class KothQueueTest {
             assertEquals(rule.presence, event.presenceScoring)
             assertEquals(!rule.presence, event.arena.teamObjective)
             assertEquals(slot.instant.plusSeconds(300), event.endsAt)
-            assertSame(venue.zone, event.arena.zone)
+            assertTrue(venue.zone === event.arena.zone)
             assertEquals(venue.rewardFamily ?: venue.family, event.arena.rewardFamily ?: event.arena.family)
             assertFalse(event.overtimeEnabled)
             assertFalse(BlitzRound.parse(slot.id)!!.pioneerSeries(weekly))
