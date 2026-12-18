@@ -84,6 +84,7 @@ class ConquestOvertimeIntegrationTest {
             every { player.firstPlayed } returns now.minusSeconds(864000).toEpochMilli()
             every { player.getStatistic(Statistic.PLAY_ONE_MINUTE) } returns 144000
             every { Bukkit.getPlayer(id) } answers { player.takeIf { it in online } }
+            every { Bukkit.getOfflinePlayer(id) } returns player
             every { guilds.playerGuildId(player) } returns team.id
             every { guilds.playerGuildIds(id) } returns setOf(team.id)
             every { guilds.guildName(team.id) } returns when (team) { a -> "Enthusiast"; b -> "Challengers"; else -> "Others" }
