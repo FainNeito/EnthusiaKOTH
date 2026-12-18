@@ -51,7 +51,8 @@ one static objective rule per round:
 
 - **Guild Control:** only the uncontested controlling guild scores; highest score at the buzzer.
 - **Solo Hold:** uncontested hold accumulates and decays while away; the highest
-  remaining hold meeting the configured Blitz minimum wins at the buzzer.
+  remaining hold wins at the buzzer. The regular Solo early-win threshold does
+  not suppress a measured Blitz win.
 - **Guild Presence:** every guild on the hill scores at once, including when contested.
 - **Solo Presence:** every player on the hill scores at once, including when contested.
 

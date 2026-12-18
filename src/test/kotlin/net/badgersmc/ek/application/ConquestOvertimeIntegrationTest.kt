@@ -144,7 +144,7 @@ class ConquestOvertimeIntegrationTest {
         }
     }
 
-    @Test fun explicitSoloHoldDoesNotEndEarlyAndKeepsItsSoloRewardType() {
+    private fun startExplicitSoloHold(captureSeconds: Int) {
         val day = now.atZone(ZoneOffset.UTC).toLocalDate()
         cfg = cfg.copy(matchResolution = true, presenceScoring = true,
             arenas = mapOf(arena.id to ArenaConfig(family = arena.family)),
@@ -153,8 +153,12 @@ class ConquestOvertimeIntegrationTest {
                     listOf(arena.id), blitzRotationFrom = day,
                     blitzRotation = mapOf(day.dayOfWeek to List(4) { BlitzRule.SOLO_HOLD })),
                 blitz = BlitzConfig(enabled = true, days = setOf(day.dayOfWeek), arenas = listOf(arena.id),
-                    roundSeconds = 300, breakSeconds = 10, captureSeconds = 3)))
+                    roundSeconds = 300, breakSeconds = 10, captureSeconds = captureSeconds)))
         start(settings = arena.copy(captureSpeedBonuses = emptyMap()), preset = BlitzRule.SOLO_HOLD)
+    }
+
+    @Test fun explicitSoloHoldDoesNotEndEarlyAndKeepsItsSoloRewardType() {
+        startExplicitSoloHold(3)
         for (offset in -8L..-1L) {
             sample(offset, alice)
             assertSame(event, service.activeEvent)
@@ -164,6 +168,21 @@ class ConquestOvertimeIntegrationTest {
         assertNull(service.activeEvent)
         assertEquals(TeamMode.SOLO, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.mode)
         verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
+    }
+
+    @Test fun shortContestedSoloHoldCanWinAtBuzzerWithoutNormalCaptureTarget() {
+        startExplicitSoloHold(60)
+        sample(-8, bob)
+        sample(-7, bob)
+        sample(-6, alice)
+        sample(-5, alice)
+        sample(-4, alice)
+        sample(-3, alice, bob)
+        sample(-2, alice, bob)
+        sample(-1, alice, bob)
+        assertTrue(event.scores.values.max() in 1.0..59.0)
+        sample(0, alice, bob)
+        assertEquals(alice.uniqueId, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.id)
     }
 
     @Test fun `WinterFell tie stays live, resets, and pays exactly one bank once without changing points`() {
