@@ -166,7 +166,7 @@ class ConquestOvertimeIntegrationTest {
         assertTrue((event.scores.values.singleOrNull() ?: 0.0) >= 3)
         sample(0, alice)
         assertNull(service.activeEvent)
-        assertEquals(TeamMode.SOLO, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.mode)
+        assertEquals(TeamMode.SOLO.name, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.mode)
         verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
     }
 
