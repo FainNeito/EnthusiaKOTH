@@ -98,6 +98,26 @@ internal class BlitzPioneerLedger(private val source: DataSource) {
         }
     }
 
+    /** A credited ordinary win with no recorded qualifying rival is terminal only for Pioneer. */
+    fun excludeUnopposedWin(round: OfficialBlitzRound, winner: TeamId, wonAt: Instant): Boolean {
+        require(winner.mode == round.slot.teamMode && winner.id != UUID(0, 0))
+        require(wonAt >= round.started && wonAt <= round.ends.plusSeconds(2))
+        return source.connection.use { c ->
+            c.prepareStatement(
+                """UPDATE koth_blitz_rounds SET status='VOID'
+                   WHERE event_id=? AND occurrence=? AND status='LIVE' AND plan=?
+                     AND EXISTS (SELECT 1 FROM koth_win_history h JOIN koth_reward_audit a ON h.event_id=a.event_id
+                       WHERE h.event_id=koth_blitz_rounds.event_id AND h.arena=koth_blitz_rounds.arena
+                         AND h.entity_key=? AND h.won_at=? AND a.accepted=1 AND a.arena=h.arena
+                         AND a.at BETWEEN koth_blitz_rounds.started AND h.won_at
+                         AND NOT EXISTS (SELECT 1 FROM koth_reward_opponents o WHERE o.event_id=h.event_id))""").use { s ->
+                s.setString(1, round.eventId.toString()); s.setString(2, round.slot.id); s.setString(3, round.plan)
+                s.setString(4, winner.storageKey()); s.setLong(5, wonAt.toEpochMilli())
+                s.executeUpdate() == 1
+            }
+        }
+    }
+
     /** Only a newly committed singleton transition grants an announcement. A replay returns null. */
     fun finish(round: OfficialBlitzRound, result: ServerFirst): BlitzPioneer? {
         require(result.eventId == round.eventId && result.arenaId == round.slot.arenaId &&

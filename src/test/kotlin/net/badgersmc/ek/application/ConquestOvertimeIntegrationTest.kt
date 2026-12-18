@@ -502,6 +502,54 @@ class ConquestOvertimeIntegrationTest {
         verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
     }
 
+    @Test fun `Blitz round can pay without opposition but never advances Pioneer and still respects repeat limits`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        cfg = cfg.copy(rewardProtection = cfg.rewardProtection.copy(allowUnopposedStandardWins = true))
+        officialRound(calendar,1,alice,null)
+        for (n in 2..4) officialRound(calendar,n,bob,alice)
+        val owned = history.filter { it.lifecycle == KothLifecycle.COMPLETED }
+        assertEquals(a.id,owned.first().snapshot.winner?.id)
+        assertEquals(3,results.allWins().values.sum())
+        assertEquals(1,owned.count { it.snapshot.reason == "UNRANKED:REPEATED_OPPONENT" })
+        verify(exactly = 1) { guilds.depositToVault(a.id,1000.0,any()) }
+        verify(exactly = 2) { guilds.depositToVault(b.id,1000.0,any()) }
+        assertNull(results.blitzPioneer.title)
+        val ds = SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("official.db") }
+        ds.connection.use { c ->
+            c.createStatement().use { stmt ->
+                stmt.executeQuery("SELECT status FROM koth_blitz_rounds ORDER BY ordinal").use { rows ->
+                    val statuses = buildList { while (rows.next()) add(rows.getString(1)) }
+                    assertEquals(listOf("VOID","RANKED","RANKED","VOID"),statuses)
+                }
+            }
+        }
+    }
+
+    @Test fun `Blitz with 31 seconds of allied hill overlap awards the on-field winner only`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        val alliances = mapOf(a.id to setOf(b.id), b.id to setOf(a.id))
+        every { guilds.allianceGraph() } returns alliances
+        every { guilds.protectionRoster() } returns ProtectionRoster(
+            alliances, all.entries.associate { it.key.uniqueId to setOf(it.value.id) },
+        )
+        cfg = cfg.copy(presenceScoring = true, rewardProtection = cfg.rewardProtection.copy(
+            allowUnopposedStandardWins = true, minimumOppositionSeconds = 30,
+        ))
+        calendar.tick()
+        event = checkNotNull(service.activeEvent)
+        for (second in -34L..-4L) sample(second,alice,bob)
+        sample(-3,bob)
+        sample(-2,bob)
+        assertEquals(mapOf(a to 31.0,b to 33.0),event.scores)
+        sample(0)
+        val result = terminal()
+        assertEquals(KothLifecycle.COMPLETED,result.lifecycle)
+        assertEquals(b.id,result.snapshot.winner?.id)
+        verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
+        assertEquals(1,results.allWins().values.sum())
+        assertNull(results.blitzPioneer.title)
+    }
+
     @Test fun `ordinary repeat opponent limit still disqualifies the series without deleting legitimate wins`() {
         val (calendar,results) = officialFixture(TeamMode.GUILD)
         for (n in 1..3) officialRound(calendar,n,alice,bob)

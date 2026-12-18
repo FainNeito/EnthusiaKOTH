@@ -170,7 +170,7 @@ class KothService(
         event.presenceScoring = !event.arena.teamObjective && (cfg.presenceScoring || (cfg.guildPresence && !blitz && !event.isPrivateTest &&
             event.source != EventKind.PRIVATE_TEST && event.guildScoring))
         event.overtimeEnabled = (event.presenceScoring || event.resolution != null || cfg.conquestOvertime) && !blitz
-        val policy = cfg.rewardProtection.forRound(blitz)
+        val policy = cfg.rewardProtection.ordinaryRound()
         // The opposition switch also frees progression from its opposition minimum, frozen with the match.
         progressionMatches.putIfAbsent(event.id, progressionPolicy()
             .let { if (it.cosmeticTrack || policy.requireOpposition) it else it.copy(minimumOppositionSeconds = 0) }
@@ -923,6 +923,10 @@ class KothService(
             logger("KOTH ${event.id} legacy payout journal unavailable; no payout will be dispatched", e); false
         }
         val winner = protectedWinner(event, candidate.takeIf { enoughSides })
+        // Freeze qualifying opposition before completion listeners run. An accepted round payout
+        // can use the ordinary unopposed exception, but the one-time Pioneer honor cannot.
+        val pioneerQualified = winner != null && event.id in pioneerRounds &&
+            protectedMatches[event.id]?.qualifyingOpponents(winner)?.isNotEmpty() == true
         // Snapshot the winning contributors before lifecycle listeners run. This also works on
         // a public manual opener, where ordinary cosmetic progression is deliberately disabled.
         val witnesses = if (winner?.mode == TeamMode.GUILD && !event.isPrivateTest &&
@@ -995,7 +999,7 @@ class KothService(
                         val wonAt = clock.instant()
                         // Use the final, accepted winner (including overtime), not regulation scores or challenge eligibility.
                         val firstAvailable = cfgLoader().serverFirstsEnabled && stats.serverFirst(winner.mode) == null
-                        val result = if (firstAvailable || official != null)
+                        val result = if (firstAvailable || (official != null && pioneerQualified))
                             ServerFirst.candidate(event, winner, wonAt) {
                                 if (ledger != null && winner.mode == TeamMode.SOLO) ledger.soloName(winner.id)
                                 else guilds.winnerName(winner)
@@ -1007,9 +1011,15 @@ class KothService(
                                 sendEventMessage(event, result.serverFirstAnnouncement(event.arena.name))
                             }
                         }
-                        if (official != null && result != null) runCompletionStep(event, "Blitz Pioneer settlement") {
-                            stats.blitzPioneer.finish(official, result)?.let { award ->
-                                sendEventMessage(event, award.pioneerAnnouncement())
+                        if (official != null) runCompletionStep(event, "Blitz Pioneer settlement") {
+                            if (!pioneerQualified) {
+                                check(stats.blitzPioneer.excludeUnopposedWin(official, winner, wonAt)) {
+                                    "Unopposed Blitz round needs reconciliation"
+                                }
+                            } else if (result != null) {
+                                stats.blitzPioneer.finish(official, result)?.let { award ->
+                                    sendEventMessage(event, award.pioneerAnnouncement())
+                                }
                             }
                         }
                     }
@@ -1072,7 +1082,7 @@ class KothService(
     }
 
     private fun cleanupEvent(event: KothEvent) {
-        // Only cancellations / withheld outcomes remain here. A credited result never becomes VOID.
+        // Only cancellations / withheld outcomes remain here. Paid rounds settle through their verified history.
         if (pioneerRounds.remove(event.id) != null) runCompletionStep(event, "Blitz Pioneer cancellation") {
             check(stats.blitzPioneer.cancel(event.id)) { "Blitz round ${event.id} needs reconciliation" }
         }
