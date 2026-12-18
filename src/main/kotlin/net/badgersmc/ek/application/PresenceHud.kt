@@ -69,6 +69,30 @@ internal object PresenceHud {
         return Component.empty().append(clip(label)).append(Component.text("…"))
     }
 
+    private val hudMarkup = Regex("</?[a-zA-Z0-9_#!][^<>]*>")
+    private val graphemes = Regex("\\X")
+
+    private fun guildGlyphs(raw: String): List<String> {
+        val plain = hudMarkup.replace(ArenaName.plain(raw), "")
+        val cleaned = StringBuilder(plain.length)
+        plain.codePoints().forEach { code ->
+            if (!Character.isISOControl(code) && Character.getType(code) != Character.PRIVATE_USE.toInt()) {
+                cleaned.appendCodePoint(code)
+            }
+        }
+        return graphemes.findAll(cleaned.toString().trim().ifBlank { "Guild" })
+            .map { it.value }.toList()
+    }
+
+    private fun clippedGuild(glyphs: List<String>, limit: Int): Component =
+        Component.text(
+            if (glyphs.size <= limit) glyphs.joinToString("") else glyphs.take(limit - 1).joinToString("") + "…",
+            cream,
+        )
+
+    // Do not inherit guild tag colors, custom fonts or decorations in the compact HUD.
+    fun guildHudLabel(raw: String, limit: Int = 16): Component = clippedGuild(guildGlyphs(raw), limit)
+
     fun standings(time: String, leaders: List<Pair<String, Int>>, guild: Boolean = false): Component {
         val bar = Component.text()
         if (time.startsWith("OVERTIME • ")) {
@@ -76,8 +100,16 @@ internal object PresenceHud {
                 .append(Component.text(" • ", TextColor.color(0xbfae98)))
         }
         bar.append(Component.text(time.removePrefix("OVERTIME • "), gold))
-        leaders.take(ranks.size).forEachIndexed { i, (name, points) ->
-            val short = compact(teamLabel(name, guild))
+        val rows = leaders.take(ranks.size)
+        val names = if (guild) rows.map { (name, _) -> guildGlyphs(name) } else emptyList()
+        // Reuse space left by short guild names without exceeding the three-row label budget.
+        var spare = 30 - names.sumOf { minOf(it.size, 10) }
+        rows.forEachIndexed { i, (name, points) ->
+            val short = if (guild) {
+                val extra = minOf(spare, (names[i].size - 10).coerceIn(0, 6))
+                spare -= extra
+                clippedGuild(names[i], 10 + extra)
+            } else compact(teamLabel(name, false))
             bar.append(divider).append(Component.text("#${i + 1}", ranks[i], BOLD))
                 .append(Component.text(" ", cream).append(short).appendSpace()).append(Component.text(points, gold))
         }

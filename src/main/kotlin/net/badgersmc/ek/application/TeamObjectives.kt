@@ -7,6 +7,7 @@ import java.math.BigDecimal
 
 /** Keep the arena identity, region, payout profile and scheduled mode. */
 internal object TeamObjectives {
+    private val hudPlain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText()
     // Two local dates per setting so alternating Solo/Guild days see both rules.
     // Anchor to the scheduled date, including delayed starts and replay after a crash.
     fun regularAllies(arena: KothArena, mode: TeamMode, date: java.time.LocalDate): KothArena {
@@ -71,7 +72,7 @@ internal object TeamObjectives {
     fun bar(event: KothEvent, clock: String, contested: Boolean, name: (TeamId) -> String): Component {
         val detail = if (event.guildScoring) {
             event.standings().take(2).joinToString("  ") { (team, _) ->
-                name(team).take(16) + " " + points(event.scores.getValue(team))
+                hudPlain.serialize(PresenceHud.guildHudLabel(name(team))) + " " + points(event.scores.getValue(team))
             }.ifEmpty { "Hill open" }
         } else {
             event.currentController?.let {
