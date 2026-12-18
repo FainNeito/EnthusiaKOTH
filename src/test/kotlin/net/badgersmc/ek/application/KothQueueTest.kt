@@ -822,8 +822,8 @@ class KothQueueTest {
     }
 
     @Test fun explicitPresetSurvivesAnOperationalQueueReopenWithoutChangingLegacyRows() {
-        val scheduleFile = temp.resolve("blitz-preset-schedule.dat")
-        val queueFile = temp.resolve("blitz-preset-queue.dat")
+        val scheduleFile = temp.resolve("blitz-preset-schedule.dat").toFile()
+        val queueFile = temp.resolve("blitz-preset-queue.dat").toFile()
         fun reopen() = net.badgersmc.ek.infrastructure.persistence.FileOperationalStateStore(scheduleFile, queueFile, { _, _ -> })
         val ordinary = QueuedEvent("koth2", EventKind.SCHEDULED, now, occurrenceId = "weekly:123")
         val preset = ordinary.copy(scheduledAt = now.plusSeconds(60), occurrenceId = "weekly:blitz:example",
