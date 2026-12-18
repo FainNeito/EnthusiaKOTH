@@ -392,7 +392,7 @@ class FileOperationalStateStore(
                 attempts = parts[5].toIntOrNull() ?: return null,
                 nextAttemptAt = parts[6].toLongOrNull()?.let(Instant::ofEpochMilli) ?: return null,
             )
-            10 -> QueuedEvent(
+            10, 11 -> QueuedEvent(
                 arenaId = arenaId,
                 startSource = source,
                 scheduledAt = scheduledAt,
@@ -403,6 +403,9 @@ class FileOperationalStateStore(
                 occurrenceId = parts[8].takeUnless { it == "-" }?.let { it.decodeOrNull() ?: null.also { onLossy() } },
                 activationId = parts[9].takeUnless { it == "-" }
                     ?.let { runCatching { UUID.fromString(it) }.getOrNull() ?: null.also { onLossy() } },
+                blitzRule = parts.getOrNull(10)?.let {
+                    runCatching { net.badgersmc.ek.config.BlitzRule.valueOf(it) }.getOrNull() ?: return null
+                },
             )
             else -> null
         }
@@ -421,7 +424,7 @@ class FileOperationalStateStore(
                 event.nextAttemptAt.toEpochMilli().toString(),
                 event.occurrenceId?.encode() ?: "-",
                 event.activationId?.toString() ?: "-",
-            ).joinToString("|")
+            ).plus(listOfNotNull(event.blitzRule?.name)).joinToString("|")
         } + listOfNotNull(queueTaint?.let { QUEUE_TAINT + it })
         queuePersistInterceptor()
         atomicWrite(queueFile, lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"))

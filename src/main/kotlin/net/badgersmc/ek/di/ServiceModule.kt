@@ -413,11 +413,17 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     /** Names the round and, unless it is the last, where and when the chain moves next. */
     private fun announceBlitzRound(round: net.badgersmc.ek.application.BlitzRound, event: net.badgersmc.ek.domain.KothEvent) {
         if (event.isPrivateTest) return
-        val arena = event.arena.name.arenaComponent()
+        val arena = event.arena.name.arenaComponent().let { name ->
+            event.blitzRule?.let { name.append(net.kyori.adventure.text.Component.text(" · ${it.label}")) } ?: name
+        }
         val next = scheduleService.blitzRounds(round).getOrNull(round.round)
         val message = if (round.isLast || next == null) langService.arenaMsg("blitz.final_round", "arena" to arena, "rounds" to round.rounds.toString())
         else langService.arenaMsg("blitz.round", "arena" to arena, "round" to round.round.toString(), "rounds" to round.rounds.toString(),
-            "next" to nextBlitzVenue(next.arenaId, arenas()[next.arenaId], config()),
+            "next" to nextBlitzVenue(next.arenaId, arenas()[next.arenaId], config()).let { name ->
+                net.badgersmc.ek.application.BlitzRound.parse(next.id)?.rule(config().schedule.weekly)?.let {
+                    name.append(net.kyori.adventure.text.Component.text(" · ${it.label}"))
+                } ?: name
+            },
             "time" to formatSeconds(java.time.Duration.between(clock.instant(), next.instant).seconds.coerceAtLeast(0)))
         Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
     }

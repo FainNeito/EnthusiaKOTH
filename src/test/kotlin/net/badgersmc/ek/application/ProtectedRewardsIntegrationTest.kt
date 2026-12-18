@@ -82,9 +82,9 @@ class ProtectedRewardsIntegrationTest {
         verify(exactly=1) { lang.msg("koth.no_winner_unopposed",*anyVararg()) }
         verify(exactly=0) { lang.msg("koth.no_winner",*anyVararg()) }
     }
-    @Test fun `standard payout exception leaves blitz opposition required`() {
+    @Test fun `ordinary payout exception keeps the configured Pioneer opposition policy intact`() {
         val config = RewardProtectionConfig(enabled=true, allowUnopposedStandardWins=true)
-        assertTrue(config.forRound(blitz=true).requireOpposition)
+        assertFalse(config.ordinaryRound().requireOpposition)
         assertTrue(config.requireOpposition)
         every { guilds.allianceGraph() } returns mapOf(a to setOf(b),b to setOf(a))
         game(protection=config)

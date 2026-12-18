@@ -48,9 +48,15 @@ class BlitzPioneerLedgerTest {
     private fun event(n: Int, cfg: EnthusiaKothConfig = base, slot: Int = 0): KothEvent {
         val row = WeeklyCalendar.occurrences(cfg, day).filter { BlitzRound.parse(it.id) != null }[4 * slot + n - 1]
         val a = cfg.arenas.getValue(row.arenaId)
-        return KothEvent(UUID.randomUUID(), KothArena(row.arenaId, a.family, area, durationSeconds = 300,
-            captureSeconds = 60, ignoreFactions = a.ignoreFactions), row.instant, row.instant.plusSeconds(300),
-            EventState.ACTIVE, teamMode = row.teamMode, source = EventKind.SCHEDULED, occurrenceId = row.id)
+        val rule = BlitzRound.parse(row.id)?.rule(cfg.schedule.weekly)
+        val arena = KothArena(row.arenaId, a.family, area, durationSeconds = 300,
+            captureSeconds = 60, ignoreFactions = a.ignoreFactions)
+        return KothEvent(UUID.randomUUID(), rule?.let { BlitzRound.objective(arena, it) } ?: arena,
+            row.instant, row.instant.plusSeconds(300), EventState.ACTIVE,
+            teamMode = row.teamMode, source = EventKind.SCHEDULED, occurrenceId = row.id).also {
+            it.blitzRule = rule
+            it.presenceScoring = rule?.presence == true
+        }
     }
     private fun official(n: Int, cfg: EnthusiaKothConfig = base, slot: Int = 0) =
         checkNotNull(OfficialBlitzRound.from(cfg, event(n, cfg, slot), ScheduleClaimStatus.COMMITTED))
@@ -71,6 +77,23 @@ class BlitzPioneerLedgerTest {
     private fun arm() = assertTrue(ledger.arm(launch,launch.minusSeconds(60)))
     private fun restart() = BlitzPioneerLedger(ds).also { it.init() }
     private fun sql(q: String) = ds.connection.use { it.createStatement().use { s -> s.execute(q) } }
+
+    @Test fun explicitUniformPioneerSeriesCanAwardButMixedModesOrObjectivesCannot() {
+        fun profile(rules: List<BlitzRule>) = base.copy(schedule = base.schedule.copy(weekly =
+            base.schedule.weekly!!.copy(blitzRotationFrom = day, blitzRotation = mapOf(day.dayOfWeek to rules))))
+        val mixed = listOf(BlitzRule.GUILD_CONTROL, BlitzRule.SOLO_HOLD, BlitzRule.GUILD_PRESENCE, BlitzRule.SOLO_PRESENCE)
+        for (rules in listOf(mixed, listOf(BlitzRule.GUILD_CONTROL, BlitzRule.GUILD_PRESENCE,
+                BlitzRule.GUILD_CONTROL, BlitzRule.GUILD_PRESENCE))) {
+            val cfg = profile(rules)
+            assertNull(OfficialBlitzRound.from(cfg, event(1, cfg), ScheduleClaimStatus.COMMITTED))
+        }
+        val cfg = profile(List(4) { BlitzRule.GUILD_CONTROL })
+        assertNotEquals(official(1, base).plan, official(1, cfg).plan)
+        assertEquals(official(1, cfg).plan, official(4, cfg).plan)
+        arm()
+        repeat(3) { assertNull(play(it + 1, it % 2, cfg)) }
+        assertNotNull(play(4, 0, cfg))
+    }
 
     @Test fun advancementFollowsTheEntireSeriesNotTheLastRoundOrWholeGuild() {
         arm()

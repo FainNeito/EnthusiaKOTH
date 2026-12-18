@@ -21,6 +21,8 @@ Ordinary per-round payouts, First Standard and First Victor remain separate.
 * Every round requires a protected, ranked objective winner. Private tests, manual starts,
   no play, missing opposition, confirmed repeats and staff cancellations cannot earn it.
   A skipped round disqualifies that series. Keep the existing anti-farming limits.
+  An ordinary round win paid under the unopposed-win exception remains a normal
+  win, but that round is void for Pioneer and cannot complete a qualifying series.
 * Only the transaction creating the record can announce it. Reopening a view or restarting
   cannot replay chat. An interrupted unresolved result holds the honor for review; do not
   clear the database or change the cutoff to re-open it.

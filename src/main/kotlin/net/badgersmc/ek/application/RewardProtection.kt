@@ -17,8 +17,9 @@ data class RewardProtectionConfig(
     val maximumRepeatedWins: Int = 2,
     val allowUnopposedStandardWins: Boolean = false,
 ) {
-    internal fun forRound(blitz: Boolean): RewardProtectionConfig =
-        if (allowUnopposedStandardWins && !blitz) copy(requireOpposition = false) else this
+    /** Ordinary round rewards use one policy for scheduled Blitz and regular KOTH. */
+    internal fun ordinaryRound(): RewardProtectionConfig =
+        if (allowUnopposedStandardWins) copy(requireOpposition = false) else this
 }
 
 data class ProtectionRoster(val alliances: Map<UUID, Set<UUID>>, val memberships: Map<UUID, Set<UUID>>)

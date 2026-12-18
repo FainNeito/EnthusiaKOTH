@@ -28,7 +28,8 @@ reward-protection:
   # False lets a team that held the point unopposed still win and get its rewards,
   # and the win also counts for progression. True withholds unopposed wins.
   require-opposition: true
-  # Permit ordinary wins and payouts without opposition. Keep Blitz and rival-based challenges strict.
+  # Permit ordinary wins and payouts without opposition in regular KOTH and Blitz.
+  # Blitz Pioneer and rival-based cosmetic challenges still require qualifying opposition.
   allow-unopposed-standard-wins: false
   minimum-opposition-seconds: 30
   minimum-account-age-days: 7

@@ -47,7 +47,7 @@ internal object WeeklyCalendar {
                         PREFIX + BlitzRound.id(info, instant.toEpochMilli())
                     } else PREFIX + instant.toEpochMilli()
                     val team = when {
-                        series -> weekly.pioneerMode ?: scheduledMode(id, arena.family, arena.ignoreFactions, date, round, "blitz:$time")
+                        series -> weekly.blitzPlan(date)?.getOrNull(round)?.team ?: weekly.pioneerMode ?: scheduledMode(id, arena.family, arena.ignoreFactions, date, round, "blitz:$time")
                         weekly.normalModeSeed != null && !arena.ignoreFactions -> regularMode(schedule, date, index, weekly.normalModeSeed)
                         cfg.teamObjectives && !arena.ignoreFactions && arena.family.lowercase() in setOf("capture","conquest") ->
                             if ((date.toEpochDay() * weekly.times.size + index) % 2L == 0L) TeamMode.SOLO else TeamMode.GUILD

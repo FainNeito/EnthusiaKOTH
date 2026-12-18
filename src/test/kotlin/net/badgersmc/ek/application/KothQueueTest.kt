@@ -777,6 +777,64 @@ class KothQueueTest {
         assertFalse(delayed.startEvent(arena("disabled", "moving"), kind = EventKind.ADMIN))
     }
 
+    @Test fun explicitBlitzRotationRunsFourPresetsInFixedSlots() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        val date = java.time.LocalDate.parse("2026-12-19")
+        val first = Instant.parse("2026-12-19T18:00:00Z")
+        val rules = net.badgersmc.ek.config.BlitzRule.entries
+        val venue = arena("blitz", family = "conquest")
+        val weekly = WeeklySchedule(first.minusSeconds(172800), first.minusSeconds(86400),
+            listOf(java.time.LocalTime.of(13, 0)), listOf(venue.id),
+            pioneerMode = TeamMode.GUILD, blitzRotationFrom = date,
+            blitzRotation = mapOf(java.time.DayOfWeek.SATURDAY to rules))
+        val schedule = ScheduleConfig(enabled = true, zone = zone, weekly = weekly,
+            blitz = BlitzConfig(enabled = true, arenas = listOf(venue.id), roundSeconds = 300, breakSeconds = 10))
+        val slots = WeeklyCalendar.occurrences(EnthusiaKothConfig(schedule = schedule,
+            arenas = mapOf(venue.id to ArenaConfig(family = venue.family))), date)
+        assertEquals(listOf(0L, 310L, 620L, 930L), slots.map { java.time.Duration.between(first, it.instant).seconds })
+        slots.zip(rules).forEach { (slot, rule) ->
+            val store = InMemoryEventQueueStore()
+            val instance = service(store, LockState.UNLOCKED, mapOf(venue.id to venue), schedule = schedule,
+                clock = Clock.fixed(slot.instant, zone), objectives = true)
+            assertTrue(instance.queueStart(venue, EventKind.SCHEDULED, slot.instant, slot.teamMode, slot.id))
+            assertEquals(rule, store.load().single().blitzRule)
+            instance.processQueue()
+            val event = checkNotNull(instance.activeEvent)
+            assertEquals(rule, event.blitzRule)
+            assertEquals(rule.team, event.teamMode)
+            assertEquals(rule.presence, event.presenceScoring)
+            assertEquals(!rule.presence, event.arena.teamObjective)
+            assertEquals(slot.instant.plusSeconds(300), event.endsAt)
+            assertTrue(venue.zone === event.arena.zone)
+            assertEquals(venue.rewardFamily ?: venue.family, event.arena.rewardFamily ?: event.arena.family)
+            assertFalse(event.overtimeEnabled)
+            assertFalse(BlitzRound.parse(slot.id)!!.pioneerSeries(weekly))
+        }
+        val firstSlot = slots.first()
+        val wrong = QueuedEvent(venue.id, EventKind.SCHEDULED, firstSlot.instant, teamMode = firstSlot.teamMode,
+            occurrenceId = firstSlot.id, blitzRule = net.badgersmc.ek.config.BlitzRule.GUILD_PRESENCE)
+        val oldQueue = InMemoryEventQueueStore(listOf(wrong))
+        val instance = service(oldQueue, LockState.UNLOCKED, mapOf(venue.id to venue), schedule = schedule,
+            clock = Clock.fixed(firstSlot.instant, zone))
+        instance.processQueue()
+        assertNull(instance.activeEvent)
+        assertTrue(oldQueue.load().isEmpty())
+    }
+
+    @Test fun explicitPresetSurvivesAnOperationalQueueReopenWithoutChangingLegacyRows() {
+        val scheduleFile = temp.resolve("blitz-preset-schedule.dat").toFile()
+        val queueFile = temp.resolve("blitz-preset-queue.dat").toFile()
+        fun reopen() = net.badgersmc.ek.infrastructure.persistence.FileOperationalStateStore(scheduleFile, queueFile, { _, _ -> })
+        val ordinary = QueuedEvent("koth2", EventKind.SCHEDULED, now, occurrenceId = "weekly:123")
+        val preset = ordinary.copy(scheduledAt = now.plusSeconds(60), occurrenceId = "weekly:blitz:example",
+            state = QueuedEventState.ACTIVATING, activationId = UUID.randomUUID(),
+            blitzRule = net.badgersmc.ek.config.BlitzRule.SOLO_PRESENCE)
+        val saved = listOf(ordinary, preset)
+        reopen().save(saved)
+        assertEquals(listOf(10, 11), queueFile.readLines().map { it.split('|').size })
+        assertEquals(saved, reopen().load())
+    }
+
     private fun service(
         store: EventQueueStore,
         lock: LockState,

@@ -39,3 +39,31 @@ Each entry in schedule.blitz.arenas points to its own arena ID and capture cente
 Before changing calendar, roster or clock settings, confirm an idle server, no outstanding queue, activation, pending start or world-wait records, no prior event/warning for the same slot, and a safe interval outside catch-up and warning windows. Avoid switching calendars in the middle of a slot. Existing event and claim files remain authoritative: do not clear, rename or rewrite them. Claims are distinct across calendars, so a change cannot retrospectively undo a start or notice already delivered. New weekly IDs are namespaced. A valid regular pre-cutover handoff for the same instant, arena and team mode retains its old durable ID. Recovery fences other legacy or stale rows when opting in and weekly rows after opting out. A fenced queue entry is retired via the existing durable invalid-entry path, not run as another match. Incompatible pending claims are retained for review. The existing normal catch-up limit remains ten minutes. A delayed Blitz start gets at most the remainder of its original play window, never the break or the following round.
 
 Acceptance requires the reviewed merged artifact, comparison with running and staged versions, a fresh saved-config diff, explicit arena/Blitz choices and isolated rehearsal with that exact merge. An overlapping or running event is a hold; do not hot-reload through it. Verify next start, per-date schedule, first-only warnings and the Blitz preview after authorization. To roll back during an idle window, turn the master scheduler off and reconcile claims and queue before restoring the older config. Do not merely disable weekly while leaving legacy or Blitz clocks armed.
+
+
+## Explicit Blitz rules by weekday
+
+The inactive [review overlay](configuration/blitz-rotation-example.yml) preserves
+WinterFell, the Friday–Sunday 13:00 Eastern slots, 300-second rounds and ten-second
+breaks. It does not enroll new arenas, move the capture point, or edit the world.
+An opted-in profile must list exactly the configured Blitz weekdays, and exactly
+one static objective rule per round:
+
+- **Guild Control:** only the uncontested controlling guild scores; highest score at the buzzer.
+- **Solo Hold:** uncontested hold accumulates and decays while away; the highest
+  remaining hold wins at the buzzer. The regular Solo early-win threshold does
+  not suppress a measured Blitz win.
+- **Guild Presence:** every guild on the hill scores at once, including when contested.
+- **Solo Presence:** every player on the hill scores at once, including when contested.
+
+The round's native mode determines its reward type. Solo does not pay Guild XP or
+guild-bank Raw Gold. There is no new player command or payout amount. Pioneer
+requires one mode and one objective across an entire protected series; the
+overlay reserves Sunday for that race and does not reset any historical award.
+The local date cutover leaves past slots and their occurrence IDs unchanged.
+Before applying or rolling back the overlay, wait for no active/queued Blitz and
+back up the existing plugin configuration, database, and operational state files.
+New explicit-rule queue rows contain one trailing field and are read by this
+build; old builds should only be restored once those rows are drained. No direct
+queue/database edits are necessary. A queued row never silently adopts a new
+preset after config changes; a mismatch is fenced.

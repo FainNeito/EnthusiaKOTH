@@ -84,6 +84,7 @@ class ConquestOvertimeIntegrationTest {
             every { player.firstPlayed } returns now.minusSeconds(864000).toEpochMilli()
             every { player.getStatistic(Statistic.PLAY_ONE_MINUTE) } returns 144000
             every { Bukkit.getPlayer(id) } answers { player.takeIf { it in online } }
+            every { Bukkit.getOfflinePlayer(id) } returns player
             every { guilds.playerGuildId(player) } returns team.id
             every { guilds.playerGuildIds(id) } returns setOf(team.id)
             every { guilds.guildName(team.id) } returns when (team) { a -> "Enthusiast"; b -> "Challengers"; else -> "Others" }
@@ -97,7 +98,8 @@ class ConquestOvertimeIntegrationTest {
     }
 
     private fun start(settings: KothArena = arena, teamMode: TeamMode = TeamMode.GUILD, sink: MatchProgressionSink? = null,
-                      blitz: Boolean = false, audit: RewardProtectionStore = store, receipt: PaymentReceipt? = null) {
+                      blitz: Boolean = false, audit: RewardProtectionStore = store, receipt: PaymentReceipt? = null,
+                      preset: BlitzRule? = null) {
         val journal = SqlLegacyRewardJournal(SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("payout.db") }).also { it.init() }
         service = KothService(
             cfgLoader = { cfg }, stats = stats, economy = mockk(relaxed = true), guilds = guilds,
@@ -110,7 +112,11 @@ class ConquestOvertimeIntegrationTest {
             scheduleSound = { ticks, play -> sounds += ticks to play }, progressionSink = sink,
             progressionPolicy = { ProgressionPolicy(enabled = sink != null, minimumScoringSeconds = 1) },
         )
-        if (blitz) {
+        if (preset != null) {
+            val slot = WeeklyCalendar.occurrences(cfg, now.atZone(ZoneOffset.UTC).toLocalDate()).first()
+            assertTrue(service.queueStart(settings, EventKind.SCHEDULED, slot.instant, slot.teamMode, slot.id))
+            service.processQueue()
+        } else if (blitz) {
             assertTrue(service.queueStart(settings, EventKind.SCHEDULED, now, teamMode, "blitz:2026-12-12:0:1500:r1of3:koth2:0"))
             service.processQueue()
         } else assertTrue(service.startEvent(settings, teamMode = teamMode, paymentReceipt = receipt))
@@ -137,6 +143,47 @@ class ConquestOvertimeIntegrationTest {
             stats.recordWin(any(), any(), any(), any())
             stats.recordRecognition(any(), any(), any())
         }
+    }
+
+    private fun startExplicitSoloHold(captureSeconds: Int) {
+        val day = now.atZone(ZoneOffset.UTC).toLocalDate()
+        cfg = cfg.copy(matchResolution = true, presenceScoring = true,
+            arenas = mapOf(arena.id to ArenaConfig(family = arena.family)),
+            schedule = ScheduleConfig(enabled = true, zone = ZoneOffset.UTC,
+                weekly = WeeklySchedule(now.minusSeconds(86400), now, listOf(LocalTime.of(20, 0)),
+                    listOf(arena.id), blitzRotationFrom = day,
+                    blitzRotation = mapOf(day.dayOfWeek to List(4) { BlitzRule.SOLO_HOLD })),
+                blitz = BlitzConfig(enabled = true, days = setOf(day.dayOfWeek), arenas = listOf(arena.id),
+                    roundSeconds = 300, breakSeconds = 10, captureSeconds = captureSeconds)))
+        start(settings = arena.copy(captureSpeedBonuses = emptyMap()), preset = BlitzRule.SOLO_HOLD)
+    }
+
+    @Test fun explicitSoloHoldDoesNotEndEarlyAndKeepsItsSoloRewardType() {
+        startExplicitSoloHold(3)
+        for (offset in -8L..-1L) {
+            sample(offset, alice)
+            assertSame(event, service.activeEvent)
+        }
+        assertTrue((event.scores.values.singleOrNull() ?: 0.0) >= 3)
+        sample(0, alice)
+        assertNull(service.activeEvent)
+        assertEquals(TeamMode.SOLO.name, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.mode)
+        verify(exactly = 0) { guilds.depositToVault(any(), any(), any()) }
+    }
+
+    @Test fun shortContestedSoloHoldCanWinAtBuzzerWithoutNormalCaptureTarget() {
+        startExplicitSoloHold(60)
+        sample(-8, bob)
+        sample(-7, bob)
+        sample(-6, alice)
+        sample(-5, alice)
+        sample(-4, alice)
+        sample(-3, alice, bob)
+        sample(-2, alice, bob)
+        sample(-1, alice, bob)
+        assertTrue(event.scores.values.max() in 1.0..59.0)
+        sample(0, alice, bob)
+        assertEquals(alice.uniqueId, history.single { it.lifecycle == KothLifecycle.COMPLETED }.snapshot.winner?.id)
     }
 
     @Test fun `WinterFell tie stays live, resets, and pays exactly one bank once without changing points`() {
@@ -500,6 +547,54 @@ class ConquestOvertimeIntegrationTest {
         assertNull(results.advancementHonors().blitzPioneer)
         assertEquals(1,results.allWins().values.sum())
         verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
+    }
+
+    @Test fun `Blitz round can pay without opposition but never advances Pioneer and still respects repeat limits`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        cfg = cfg.copy(rewardProtection = cfg.rewardProtection.copy(allowUnopposedStandardWins = true))
+        officialRound(calendar,1,alice,null)
+        for (n in 2..4) officialRound(calendar,n,bob,alice)
+        val owned = history.filter { it.lifecycle == KothLifecycle.COMPLETED }
+        assertEquals(a.id,owned.first().snapshot.winner?.id)
+        assertEquals(3,results.allWins().values.sum())
+        assertEquals(1,owned.count { it.snapshot.reason == "UNRANKED:REPEATED_OPPONENT" })
+        verify(exactly = 1) { guilds.depositToVault(a.id,1000.0,any()) }
+        verify(exactly = 2) { guilds.depositToVault(b.id,1000.0,any()) }
+        assertNull(results.blitzPioneer.title)
+        val ds = SQLiteDataSource().apply { url = "jdbc:sqlite:" + folder.resolve("official.db") }
+        ds.connection.use { c ->
+            c.createStatement().use { stmt ->
+                stmt.executeQuery("SELECT status FROM koth_blitz_rounds ORDER BY ordinal").use { rows ->
+                    val statuses = buildList { while (rows.next()) add(rows.getString(1)) }
+                    assertEquals(listOf("VOID","RANKED","RANKED","VOID"),statuses)
+                }
+            }
+        }
+    }
+
+    @Test fun `Blitz with 31 seconds of allied hill overlap awards the on-field winner only`() {
+        val (calendar,results) = officialFixture(TeamMode.GUILD)
+        val alliances = mapOf(a.id to setOf(b.id), b.id to setOf(a.id))
+        every { guilds.allianceGraph() } returns alliances
+        every { guilds.protectionRoster() } returns ProtectionRoster(
+            alliances, all.entries.associate { it.key.uniqueId to setOf(it.value.id) },
+        )
+        cfg = cfg.copy(presenceScoring = true, rewardProtection = cfg.rewardProtection.copy(
+            allowUnopposedStandardWins = true, minimumOppositionSeconds = 30,
+        ))
+        calendar.tick()
+        event = checkNotNull(service.activeEvent)
+        for (second in -34L..-4L) sample(second,alice,bob)
+        sample(-3,bob)
+        sample(-2,bob)
+        assertEquals(mapOf(a to 31.0,b to 33.0),event.scores)
+        sample(0)
+        val result = terminal()
+        assertEquals(KothLifecycle.COMPLETED,result.lifecycle)
+        assertEquals(b.id,result.snapshot.winner?.id)
+        verify(exactly = 1) { guilds.depositToVault(b.id,1000.0,any()) }
+        assertEquals(1,results.allWins().values.sum())
+        assertNull(results.blitzPioneer.title)
     }
 
     @Test fun `ordinary repeat opponent limit still disqualifies the series without deleting legitimate wins`() {
