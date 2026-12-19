@@ -72,6 +72,10 @@ class LumaGuildsAdapter {
             else guild.name ?: guildId.toString().take(8)
     }
 
+    /** Stable guild name for constrained UI, independent of the styled tag. */
+    fun guildHudName(guildId: UUID): String? =
+        lookup?.getGuild(guildId)?.name?.takeIf { it.isNotBlank() }
+
     /** Returns just the tag, or the name if no tag, or null. */
     fun guildTag(guildId: UUID): String? {
         val lk = lookup ?: return null

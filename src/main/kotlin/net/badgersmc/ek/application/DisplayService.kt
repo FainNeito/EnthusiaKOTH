@@ -21,6 +21,7 @@ import java.util.UUID
 class DisplayService(
     private val plugin: JavaPlugin,
     private val lang: net.badgersmc.nexus.i18n.LangService,
+    private val canonicalGuildName: (UUID) -> String? = { null },
     private val notificationsEnabled: (Player) -> Boolean = { true },
 ) : Listener {
     private data class Bar(val bar: BossBar, var viewers: Set<UUID>, var public: Boolean)
@@ -36,21 +37,30 @@ class DisplayService(
                  standings: List<Pair<String, Int>> = emptyList()) {
         val guild = event?.guildScoring == true
         val holder = capper?.let { PresenceHud.teamLabel(it, guild) }
+        fun nameForHud(guildId: UUID?, fallback: String): String = guildId?.let(canonicalGuildName) ?: fallback
+        val hudHolder = if (guild && capper != null) {
+            PresenceHud.guildHudLabel(nameForHud(event?.currentController?.id, capper))
+        } else holder
+        val orderedTeams = if (guild) event?.standings().orEmpty() else emptyList()
         val text = if (event != null && event.arena.teamObjective && event.overtime == null && settings.bossbarTitle.isBlank()) {
             TeamObjectives.bar(event,timeLeft,contested) { team ->
-                if (team == event.currentController) capper ?: "Leader"
-                else standings.getOrNull(event.standings().indexOfFirst { it.first == team })?.first ?: "Leader"
+                val fallback = if (team == event.currentController) capper
+                    else standings.getOrNull(orderedTeams.indexOfFirst { it.first == team })?.first
+                if (guild) nameForHud(team.id, fallback ?: "Leader") else fallback ?: "Leader"
             }
         } else if (standings.isNotEmpty() && event?.arena?.teamObjective != true) {
-            PresenceHud.standings(timeLeft, standings, guild)
+            val hudStandings = if (guild) standings.take(3).mapIndexed { index, (name, score) ->
+                nameForHud(orderedTeams.getOrNull(index)?.first?.id, name) to score
+            } else standings
+            PresenceHud.standings(timeLeft, hudStandings, guild)
         } else if (settings.bossbarTitle.isNotBlank()) net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(
             settings.bossbarTitle,
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("koth_name", displayName.arenaComponent()),
-            net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("capper", holder ?: Component.text("None")),
+            net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("capper", hudHolder ?: Component.text("None")),
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.unparsed("time", timeLeft),
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.unparsed("contested", if (contested) "Contested" else ""),
-        ) else if (holder != null) lang.arenaMsg("bossbar.format_with_capper", "koth_name" to displayName.arenaComponent(),
-            "capper" to holder, "contested" to if (contested) lang.msg("bossbar.contested") else Component.empty(), "time" to timeLeft)
+        ) else if (hudHolder != null) lang.arenaMsg("bossbar.format_with_capper", "koth_name" to displayName.arenaComponent(),
+            "capper" to hudHolder, "contested" to if (contested) lang.msg("bossbar.contested") else Component.empty(), "time" to timeLeft)
         else lang.arenaMsg("bossbar.format_no_capper", "koth_name" to displayName.arenaComponent(), "time" to timeLeft)
         val desired = audience.mapTo(mutableSetOf()) { it.uniqueId }
         if (settings.bossbar) {

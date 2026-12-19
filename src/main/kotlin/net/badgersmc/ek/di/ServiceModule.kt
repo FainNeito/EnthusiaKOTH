@@ -252,7 +252,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         config().captureNotificationRegions.any { region ->
             worldGuardRegionService.contains(event.arena.zone.worldName, region, player.location)
         }
-    val displayService: DisplayService = DisplayService(plugin, langService) { player ->
+    val displayService: DisplayService = DisplayService(plugin, langService, canonicalGuildName = lumaGuildsAdapter::guildHudName) { player ->
         notificationPreferences.enabled(player) && kothService.activeEvent?.let { captureAudience(it, player) } == true
     }.also {
         plugin.server.pluginManager.registerEvents(it, plugin)

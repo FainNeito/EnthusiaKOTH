@@ -18,14 +18,35 @@ class PresenceHudTest {
         assertEquals("OVERTIME • 1m 20s  •  #1 <red> 8  •  #2 AAAAAAAAA… 7", plain.serialize(bar))
     }
 
-    @Test fun formattedGuildsCountOnlyVisibleCharacters() {
-        val bar = PresenceHud.standings("42s", listOf(
-            "<gradient:#ff0000:#0000ff>Enthusiast</gradient>" to 51,
-            "<color:#55ff55><bold>IceBreakers</bold></color>" to 9), guild = true)
-        assertEquals("42s  •  #1 Enthusiast 51  •  #2 IceBreake… 9", plain.serialize(bar))
-        val colors = bar.iterator(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST)
+    @Test fun guildStandingsIgnoreDarkColorsDecorationsAndForeignFonts() {
+        val bar = PresenceHud.standings("12m 14s", listOf(
+            "<bold>Vibe</bold>" to 99,
+            "<shadow:#000000><font:custom:hud><obfuscated>WinterWanderers</obfuscated></font></shadow>" to 69,
+            "§0\uE010Okay" to 39,
+        ), guild = true)
+        assertEquals("12m 14s  •  #1 Vibe 99  •  #2 WinterWanderers 69  •  #3 Okay 39", plain.serialize(bar))
+        val nodes = bar.iterator(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST).asSequence().toList()
+        assertTrue(nodes.none { it.font() != null || it.color()?.value() == 0 })
+        val textNodes = nodes.filterIsInstance<net.kyori.adventure.text.TextComponent>()
+        for (name in listOf("Vibe", "WinterWanderers", "Okay")) {
+            assertEquals(0xfff6e0, textNodes.single { it.content() == name }.color()?.value())
+        }
+    }
+
+    @Test fun longGuildsAreBoundedAndNeverSplitAGrapheme() {
+        val prefix = "12345678e\u0301"
+        val bar = PresenceHud.standings("1s", listOf(
+            "$prefix" + "A".repeat(20) to 3, "B".repeat(32) to 2, "C".repeat(32) to 1,
+        ), guild = true)
+        assertEquals("1s  •  #1 $prefix… 3  •  #2 BBBBBBBBB… 2  •  #3 CCCCCCCCC… 1", plain.serialize(bar))
+    }
+
+    @Test fun chatGuildLabelsStillKeepTheirColors() {
+        val label = PresenceHud.teamLabel("<gradient:#ff0000:#0000ff>Enthusiast</gradient>", true)
+        assertEquals("Enthusiast", plain.serialize(label))
+        val colors = label.iterator(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST)
             .asSequence().mapNotNull { it.color()?.value() }.toSet()
-        assertTrue(colors.containsAll(setOf(0xff0000, 0x0000ff, 0x55ff55)))
+        assertTrue(colors.containsAll(setOf(0xff0000, 0x0000ff)))
     }
 
     @Test fun guildStylesCannotAddActionsAndKeepWholeCodePoints() {
@@ -33,7 +54,7 @@ class PresenceHudTest {
         assertFalse(label.iterator(net.kyori.adventure.text.ComponentIteratorType.DEPTH_FIRST)
             .asSequence().any { it.clickEvent() != null })
         val bar = PresenceHud.standings("1s", listOf("<bold>12345678🌟AB</bold>" to 2), guild = true)
-        assertEquals("1s  •  #1 12345678🌟… 2", plain.serialize(bar))
+        assertEquals("1s  •  #1 12345678🌟AB 2", plain.serialize(bar))
     }
 
     @Test fun mixedLegacyAndMiniMessageTagsRemainReadable() {

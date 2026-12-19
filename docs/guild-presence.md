@@ -60,3 +60,7 @@ Before the fix, the placeholder returned 0s with 1 ms left and Moving returned a
 Offline JDK 21 test and shadowJar passed with 778 tests passing and two skipped. The isolated build SHA-256 was A473F551983DE92995540065E6717E9EB751EF432B4D23C30CFD6B741C56695C. Review confirmed that deadline comparisons and payout code were unchanged.
 
 Three loopback clients each recorded all 108 regular countdown values across 24-second Conquest and Moving matches and two 30-second scheduled Blitz matches. Every sequence reached 1s without skipping, repeating or displaying 0s. Conquest went to overtime at 24–24, then Alpine held alone for ten seconds. Solo Blitz ended 30–14. Guild Blitz drew without overtime. Local only, no deployment.
+
+### Guild names in the boss bar
+
+Resolve each ranked guild by ID and prefer its registered name to its styled chat tag. Use plain, high-contrast labels without custom glyphs in the HUD. In the three-leader view, short names leave room for longer ones; only names that exceed the shared budget are shortened, and an ellipsis signals the cut. Keep scores, rank order, chat styling, and reward behavior unchanged.
