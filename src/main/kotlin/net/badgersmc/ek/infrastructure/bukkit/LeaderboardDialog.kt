@@ -6,6 +6,7 @@ import io.papermc.paper.registry.data.dialog.DialogBase
 import io.papermc.paper.registry.data.dialog.action.DialogAction
 import io.papermc.paper.registry.data.dialog.body.DialogBody
 import io.papermc.paper.registry.data.dialog.type.DialogType
+import net.badgersmc.ek.application.PresenceHud
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.event.ClickCallback
 import net.kyori.adventure.text.format.TextDecoration
@@ -18,6 +19,15 @@ import java.util.Locale
 enum class LeaderboardSide(val prefix: String, val label: String) { PLAYERS("solo", "Players"), GUILDS("guild", "Guilds") }
 
 data class LeaderboardRow(val rank: Int, val name: String, val wins: Int, val viewer: Boolean, val key: String = "")
+
+/** Guild tags are style-only components; plain player names keep the existing viewer highlight. */
+internal fun leaderboardName(row: LeaderboardRow): Component {
+    val color = if (row.viewer) MenuStyle.GOLD else MenuStyle.CREAM
+    if (row.key.startsWith("guild:")) {
+        return Component.empty().color(color).append(PresenceHud.teamLabel(row.name, guild = true))
+    }
+    return Component.text(row.name, color).let { if (row.viewer) it.decoration(TextDecoration.BOLD, true) else it }
+}
 
 /** One page of a leaderboard, worked out without Bukkit so it can be tested. */
 data class LeaderboardPage(val rows: List<LeaderboardRow>, val page: Int, val pages: Int, val viewer: LeaderboardRow?) {
@@ -118,8 +128,7 @@ class LeaderboardDialog(
         else Component.text("#$rank", if (rank <= 3) MenuStyle.GOLD else MenuStyle.MUTED)
 
     private fun line(row: LeaderboardRow, themed: Boolean): Component {
-        val nameText = Component.text(row.name, if (row.viewer) MenuStyle.GOLD else MenuStyle.CREAM)
-            .let { if (row.viewer) it.decoration(TextDecoration.BOLD, true) else it }
+        val nameText = leaderboardName(row)
         val face = head(row.key)
         val left = Component.text().append(rank(row.rank, themed)).append(Component.text(" "))
         face?.let { left.append(it).append(Component.text(" ")) }
