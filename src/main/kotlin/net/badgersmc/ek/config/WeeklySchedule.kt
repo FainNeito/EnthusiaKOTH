@@ -3,6 +3,7 @@ package net.badgersmc.ek.config
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import net.badgersmc.ek.domain.TeamMode
 
@@ -18,7 +19,11 @@ data class WeeklySchedule(
     val normalModeSeed: Long? = null,
     val blitzRotationFrom: LocalDate? = null,
     val blitzRotation: Map<DayOfWeek, List<BlitzRule>> = emptyMap(),
+    val startChange: LocalDateTime? = null,
 ) {
+    fun timesOn(date: LocalDate): List<LocalTime> =
+        startChange?.takeIf { date >= it.toLocalDate() }?.let { listOf(it.toLocalTime()) } ?: times
+
     fun blitzPlan(date: LocalDate): List<BlitzRule>? =
         blitzRotationFrom?.takeIf { date >= it }?.let { blitzRotation[date.dayOfWeek] }
     fun permits(id: String, family: String) = allowMoving ||
