@@ -11,6 +11,26 @@ import java.time.Instant
 import java.time.ZoneId
 
 class WeeklyScheduleLoaderTest {
+    @Test fun startChangePreservesLaunchAndMovesEveryFutureDay() {
+        val input = profile().apply {
+            set("schedule.weekly.times", listOf("13:00"))
+            set("schedule.weekly.start-change.from", "2026-12-20")
+            set("schedule.weekly.start-change.time", "15:00")
+            set("schedule.weekly.normal-mode-seed", 94173021L)
+        }
+        val cfg = EnthusiaKothConfig(schedule = ScheduleConfigLoader.load(input, eastern),
+            arenas = ArenaConfigLoader.load(input))
+        assertEquals(Instant.parse("2026-12-18T18:00:00Z"), cfg.schedule.weekly!!.blitzFrom)
+        val change = LocalDate.parse("2026-12-20")
+        for (offset in -1L..100L) {
+            val day = change.plusDays(offset)
+            val events = WeeklyCalendar.occurrences(cfg, day)
+            assertEquals(if (day.dayOfWeek.value >= 5) 4 else 1, events.size)
+            assertEquals(day.atTime(if (offset < 0) 13 else 15, 0).atZone(eastern).toInstant(), events.first().instant)
+        }
+        input.set("schedule.weekly.start-change.time", "25:00")
+        assertThrows(IllegalArgumentException::class.java) { ScheduleConfigLoader.load(input, eastern) }
+    }
     @Test fun winterFellRegularSlotsMixModesWithoutTriples() {
         val input = profile().apply { set("schedule.weekly.normal-mode-seed", 94173021L) }
         val cfg = EnthusiaKothConfig(

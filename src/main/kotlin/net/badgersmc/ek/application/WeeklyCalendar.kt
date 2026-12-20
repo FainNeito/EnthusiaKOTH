@@ -21,7 +21,8 @@ internal object WeeklyCalendar {
         val zone = schedule.zone
         val blitz = schedule.blitz
         return buildList {
-            weekly.times.forEachIndexed { index, time ->
+            val times = weekly.timesOn(date)
+            times.forEachIndexed { index, time ->
                 val wall = date.atTime(time)
                 // A missing spring hour has no slot. A repeated autumn hour has one, at its first offset.
                 val offset = zone.rules.getValidOffsets(wall).firstOrNull() ?: return@forEachIndexed
@@ -32,7 +33,7 @@ internal object WeeklyCalendar {
                 if (ids.isEmpty() || (series && !blitz.enabled)) return@forEachIndexed
                 val rounds = if (series) blitz.rounds else 1
                 if (series) {
-                    val next = weekly.times.getOrNull(index + 1)?.let { date.atTime(it).atZone(zone) }
+                    val next = times.getOrNull(index + 1)?.let { date.atTime(it).atZone(zone) }
                         ?: date.plusDays(1).atStartOfDay(zone)
                     if (start.plusSeconds(rounds * blitz.slotSeconds) > next.toInstant()) return@forEachIndexed
                 }
@@ -66,7 +67,7 @@ internal object WeeklyCalendar {
         var day = date
         var slot = index
         while (true) {
-            val wall = day.atTime(weekly.times[slot])
+            val wall = day.atTime(weekly.timesOn(day)[slot])
             if (--slot < 0) {
                 slot = weekly.times.lastIndex
                 day = day.minusDays(1)

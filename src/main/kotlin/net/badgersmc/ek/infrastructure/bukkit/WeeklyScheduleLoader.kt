@@ -83,8 +83,18 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
         rotationFrom >= blitz.atZone(zone).toLocalDate() && rotationFrom.dayOfWeek in days) {
         "$fromKey must be a Blitz date on or after the original launch"
     }
+    // The original cutoffs identify historical events and the one-time Pioneer ledger.
+    val changeKey = "$section.start-change"
+    val change = if (config.contains(changeKey)) {
+        require(times.size == 1) { "$changeKey requires a single daily slot" }
+        val from = java.time.LocalDate.parse(requireNotNull(config.getString("$changeKey.from")))
+        require(from > blitz.atZone(zone).toLocalDate()) { "$changeKey must follow the original Blitz launch" }
+        val raw = requireNotNull(config.getString("$changeKey.time"))
+        require(raw.matches(Regex("""(?:[01]\d|2[0-3]):[0-5]\d"""))) { "$changeKey.time must use HH:mm" }
+        from.atTime(LocalTime.parse(raw))
+    } else null
     val profile = WeeklySchedule(normal, blitz, times, entries("$section.normal-arenas"), config.getBoolean(moving),
-        normalModeSeed = seed, blitzRotationFrom = rotationFrom, blitzRotation = roundPlans)
+        normalModeSeed = seed, blitzRotationFrom = rotationFrom, blitzRotation = roundPlans, startChange = change)
     val arenas = ArenaConfigLoader.load(config)
     if (seed != null) {
         val venue = profile.normalArenas.singleOrNull()?.let(arenas::get)
@@ -121,6 +131,9 @@ internal fun weeklySchedule(config: FileConfiguration, zone: ZoneId): WeeklySche
     val seconds = config.getInt("schedule.blitz.round-seconds", 300).coerceIn(30, 7200).toLong() +
         config.getInt("schedule.blitz.break-seconds", 60).coerceIn(0, 3600)
     val span = seconds * config.getInt("schedule.blitz.rounds", 4).coerceIn(1, 48)
+    if (change != null) require(change.toLocalTime().toSecondOfDay() + span <= 86400) {
+        "Changed Blitz start would overlap local midnight"
+    }
     times.forEachIndexed { index, time ->
         val end = times.getOrNull(index + 1)?.toSecondOfDay() ?: 86400
         require(time.toSecondOfDay() + span <= end) { "Blitz would overlap another slot or local midnight" }
