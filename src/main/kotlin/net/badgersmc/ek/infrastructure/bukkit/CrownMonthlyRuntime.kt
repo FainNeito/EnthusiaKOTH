@@ -56,9 +56,11 @@ internal class CrownMonthlyRuntime(
     @Volatile private var closed = false
     private val accepted = mutableMapOf<String, MutableSet<UUID>>()
     private val prompted = mutableMapOf<UUID, Instant>()
-    private var lastSeen: CrownPossession? = null
+    @Volatile private var lastSeen: CrownPossession? = null
     /** The Crown was taken off its last wearer and nobody has it yet. */
     @Volatile private var setAside = false
+    /** Whoever wears the Crown now, online or not. Null while nobody does. */
+    val wearer: UUID? get() = if (setAside) null else lastSeen?.holder
     private var emptyReads = 0
     private var custodyText = "not read yet"
     private var waiting: String? = null

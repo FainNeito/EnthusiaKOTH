@@ -1,44 +1,38 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
-import net.badgersmc.ek.application.WatcherJumble
+import net.badgersmc.ek.application.WatcherCrowning
 import org.bukkit.Bukkit
-import org.bukkit.Location
 import org.bukkit.SoundCategory
 import org.bukkit.entity.Player
 import org.bukkit.plugin.java.JavaPlugin
 import java.util.UUID
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * What a new wearer hears once the Crown is confirmed on their head: The Last Watch's advancement sound, then a jumble
- * of the Watcher's voices. All sounds come from the server pack, so only Java players who loaded it are sent them.
+ * What a new wearer hears once the Crown is confirmed on their head: The Last Watch's advancement sound, then the
+ * Watcher. Nobody else hears any of it. All sounds come from the server pack, so only Java players who loaded it are sent them.
  */
 internal class CrownCeremony(private val plugin: JavaPlugin, private val advancement: (Player) -> Boolean) {
     private val settings get() = plugin.config.getConfigurationSection("crown-ceremony")
 
     fun play(wearer: Player) {
-        // The advancement plays its own sound the first time. Someone who earns the Crown again still hears it.
-        if (!advancement(wearer) && hearsPack(wearer)) {
-            settings?.getString("earn-sound")?.takeIf { it.matches(SOUND) }
-                ?.let { wearer.playSound(wearer.location, it, SoundCategory.MASTER, 1f, 1f) }
-        }
-        val clips = settings?.getStringList("watcher-voices").orEmpty().filter { it.matches(SOUND) }
-        for (cue in WatcherJumble.plan(clips, Random.Default)) {
+        val earned = settings?.getString("earn-sound")?.takeIf { it.matches(SOUND) }
+        // The advancement plays its own copy where the wearer stood, and it stays there. Take that one away, and give them one that goes with them.
+        if (advancement(wearer) && earned != null) wearer.stopSound(ADVANCEMENT_SOUND, SoundCategory.MASTER)
+        if (earned != null && hearsPack(wearer)) wearer.hearFrom(wearer, earned, SoundCategory.MASTER, 1f, 1f)
+        fun clip(path: String) = settings?.getString(path)?.takeIf { it.matches(SOUND) }
+        val lines = settings?.getStringList("watcher-voices").orEmpty().filter { it.matches(SOUND) }
+        for (cue in WatcherCrowning.plan(clip("watcher-whispers"), clip("watcher-rattle"), lines, Random.Default)) {
             plugin.server.scheduler.runTaskLater(plugin, Runnable {
-                if (!wearer.isOnline) return@Runnable
-                val ear = wearer.eyeLocation
-                val from = Location(ear.world, ear.x + cos(cue.angle) * 2.5, ear.y, ear.z + sin(cue.angle) * 2.5)
-                ear.world.players.filter { it.location.distanceSquared(ear) <= RANGE * RANGE && hearsPack(it) }
-                    .forEach { it.playSound(from, cue.clip, SoundCategory.AMBIENT, cue.volume, cue.pitch) }
+                // Sent to the wearer alone, from themself, so it is inside their own head and never left behind.
+                if (hearsPack(wearer)) wearer.hearFrom(wearer, cue.clip, SoundCategory.AMBIENT, cue.volume, 1f)
             }, cue.tick.toLong())
         }
     }
 
     companion object {
-        private const val RANGE = 24.0
-        private val SOUND = Regex("[a-z0-9_.-]+:[a-z0-9_./-]+")
+        private const val ADVANCEMENT_SOUND = "enthusia_last_watch:challenge.last_watch"
+        val SOUND = Regex("[a-z0-9_.-]+:[a-z0-9_./-]+")
 
         fun hearsPack(player: Player): Boolean = player.isOnline && player.hasResourcePack() && !bedrock(player)
 

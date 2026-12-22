@@ -40,8 +40,8 @@ lists anything above that is missing.
 - A winner who leaves with the Crown on, before it is confirmed, keeps it: LoreItems confirms it from their save. This needs
   `crown-reclamation-offline-enabled`.
 - An event nobody plays, or one cut off by a server stop, has no winner. To play it again, set a new day and time and reload.
-- The earn sound goes to the new wearer, and the Watcher voices to them and anyone within 24 blocks, however the Crown was
-  won. The sounds need the Enthusia resource pack and are not heard on Bedrock.
+- The earn sound goes to the new wearer and moves with them. A crowd then whispers inside the wearer's own head,
+  almost too quiet to hear, with a throat rattling over it. It stops, and the Watcher says one line, however the Crown was won. Nobody else hears any of it. The sounds need the Enthusia resource pack and are not heard on Bedrock.
 
 ## The arena and the Watcher's arrival
 
@@ -54,12 +54,32 @@ These work with or without the Crown release gate, so they can be set up and pre
 5. Put `resource-pack/crown-arrival` into the server resource pack. `resource-pack/crown-old-gold` is the matching Crown for
    players: it replaces the pack's `crown_of_sorrow` files. If the Crown's look changes, replace `crown_layer.png` and rerun
    `watcher_model.py`.
+6. Make his voices with `python resource-pack/watcher_voices.py <recordings.json> <output>` and add the output to the pack. Every
+   line is cut together from words said for something else; the script's first lines explain the file. The recordings, that file
+   and the output are private, so none of them belong in this repository.
+7. Make the trembling text with `python resource-pack/crown_text.py <output> 97=<26.3 client jar> 104=<26.4 client jar>`, add the
+   folders to the pack and the entries it prints to `pack.mcmeta`. It is optional: without it the words stand still. It replaces
+   the client's text shader for exactly those pack formats, so make it again, and test it, for each new client version.
+   Players on any other version keep their own shader.
 
-`/ekoth build <arena> preview` plays all of it without a KOTH. `/ekoth sound crown-arrival` and `crown-start` play the sounds.
+`/ekoth build <arena> preview` plays all of it without a KOTH; add `crown` or `empty` to choose which Watcher comes.
+`/ekoth sound crown-arrival`, `crown-arrival-empty`, `crown-start`, `crown-capture`, `crown-lost`, `crown-overtime` and
+`crown-victory` play the sounds.
 
-When the event is due, the arena builds itself in `build-seconds` (10 or more) while dusk falls over the WorldGuard region in
-`night.region`. The Watcher gathers over the hill, catches the Crown, puts it on, beckons, and is gone as the KOTH goes live.
+Only players at the arena hear a KOTH start or end, for every KOTH: inside its WorldGuard region, or its protected area, or
+within 48 blocks of the capture zone if it has neither. Somebody who muted KOTH notifications hears neither the start sound nor
+the end sound.
+
+When the event is due, the arena builds itself in `build-seconds` (13 or more) while dusk falls over the WorldGuard region in
+`night.region`. The Watcher gathers over the hill and is gone as the KOTH goes live. While nobody wears the Crown it falls into his hand, he
+holds it over himself, and his head leaves his shoulders to go up into it. When somebody wears it, he comes without it and
+points at them if they are there. A Crown set aside for a winner who has not come back counts as worn by nobody.
 Night is only what players in the region see; the world's clock is untouched. It lifts when the arena goes back to its base.
+
+While `crown-arrival` is on, this arena's KOTH also has its own capture, lost, overtime and victory sounds, its own messages,
+titles and bars (`watcher:` in the language file, several versions of most lines), whispers to one player at a time
+(`crown-whispers`), and no fireworks. A saved language file from before keeps its old `crown.monthly-*` lines; delete those
+to get the new ones.
 
 Only Java players who loaded the resource pack see the Watcher and hear his voice. Everyone else gets the build, night,
 particles and ordinary sounds. His models come from `resource-pack/watcher_model.py`, his movement and glitching from

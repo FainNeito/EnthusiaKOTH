@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
+import net.badgersmc.ek.infrastructure.i18n.WatcherWords
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
 import net.badgersmc.ek.infrastructure.i18n.serverFirstLine
 import net.badgersmc.ek.infrastructure.i18n.pioneerLine
@@ -98,6 +99,8 @@ class KothCommand(
     private val openCrownFinals: ((String) -> Map<String, String>)? = null,
     /** The monthly Crown KOTH: agree to its terms, or see its state as staff. Null when it is not in this build. */
     private val crownMonthly: CrownMonthlyCommands? = null,
+    /** Runs a preview with the Watcher bringing the Crown (true), empty-handed (false), or as things stand (null). */
+    private val crownPreview: (Boolean?, () -> Pair<ArenaBuildService.Result, Int>) -> Pair<ArenaBuildService.Result, Int> = { _, preview -> preview() },
     private val holograms: () -> net.badgersmc.ek.infrastructure.display.KothHologramService? = { null },
     private val arenaBuild: () -> ArenaBuildService? = { null },
 ) : CommandExecutor, TabCompleter {
@@ -124,6 +127,7 @@ class KothCommand(
         val options = when (args.size) {
             2 -> arenas().keys.sorted()
             3 -> listOf("base", "save", "edit", "preview", "status", "clear")
+            4 -> if (args[2].equals("preview", true) && crownMonthly != null) listOf("crown", "empty") else emptyList()
             else -> emptyList()
         }
         return options.filter { it.startsWith(args.last(), true) }
@@ -142,7 +146,8 @@ class KothCommand(
             "base" -> service.recordBase(arena).let { (r, n) -> reply(r, n, "arena-build.base-saved") }
             "save" -> service.recordBuild(arena).let { (r, n) -> reply(r, n, "arena-build.saved") }
             "edit" -> service.edit(arena).let { (r, n) -> reply(r, n, "arena-build.editing") }
-            "preview" -> service.preview(arena).let { (r, n) -> reply(r, n, "arena-build.previewing") }
+            "preview" -> crownPreview(when (args.getOrNull(3)?.lowercase()) { "crown" -> true; "empty" -> false; else -> null }) { service.preview(arena) }
+                .let { (r, n) -> reply(r, n, "arena-build.previewing") }
             "clear" -> reply(service.clear(arena), 0, "arena-build.cleared")
             "status" -> {
                 val (base, blocks, built) = service.status(arena)
@@ -334,7 +339,7 @@ class KothCommand(
                 else if (!sender.hasPermission("enthusiakoth.command")) sender.sendMessage(lang.msg("command.error.no_permission"))
                 else if (crownMonthly != null) {
                     if (args.getOrNull(1).equals("accept", true)) crownMonthly.accept(sender)
-                    else sender.sendMessage(lang.msg("crown.monthly-usage"))
+                    else sender.sendMessage(WatcherWords(lang).line("crown.monthly-usage"))
                 }
                 else if (args.size==4 && args[1]=="accept-binding") {
                     sender.sendMessage(lang.msg(if(acceptCrownBinding(args[2],args[3],sender.uniqueId)) "crown.binding-accepted" else "crown.binding-refused"))
@@ -635,7 +640,7 @@ class KothCommand(
         }
         CrownMonthly.next(cfg, at)?.takeIf { !paused }?.let { crown ->
             val start = crown.instant.atZone(zone).format(DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a z", Locale.ENGLISH))
-            sender.sendMessage(lang.arenaMsg("crown.monthly-schedule", "arena" to (arenas()[crown.arenaId]?.name ?: crown.arenaId).arenaComponent(), "when" to start))
+            sender.sendMessage(WatcherWords(lang).line("crown.monthly-schedule", "arena" to (arenas()[crown.arenaId]?.name ?: crown.arenaId).arenaComponent(), "when" to start))
         }
         // Retain the administrative schedule IDs for Crown auditing, including elapsed slots.
         val today = now.toLocalDate()

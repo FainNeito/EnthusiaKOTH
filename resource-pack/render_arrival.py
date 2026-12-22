@@ -61,7 +61,7 @@ def draw(f, yaw=18, pitch=-10):
     return Image.fromarray(img.astype('uint8')).resize((W, H), Image.LANCZOS)
 
 if out.endswith('.gif'):
-    yaws = lambda k: 20 - 34 * k / 216
+    yaws = lambda k: 20 - 34 * k / max(frames)
     seq = [draw(f, yaws(k)).resize((315, 420)) for k, f in sorted(frames.items())]
     seq[0].save(out, save_all=True, append_images=seq[1:], duration=100, loop=0)
 else:

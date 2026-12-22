@@ -1,6 +1,8 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
+import net.badgersmc.ek.application.CrownTheme
 import net.badgersmc.ek.config.DisplayConfig
+import net.badgersmc.ek.domain.ArenaName
 import net.badgersmc.ek.domain.KothEvent
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
@@ -19,7 +21,7 @@ import kotlin.math.sin
 /**
  * The moment a KOTH goes live: the arena's name across the screen, a low, sinister two-tone call with thunder, and a
  * burst of light on the point that rings outward in gold. Everything is sent only to [audience] (players following the
- * event or standing at the arena), so it never reaches the rest of the server, and nothing in the world is touched.
+ * event or standing at the arena), and its sound only to those for whom hears is true. Nothing in the world is touched.
  */
 object KothOpening {
     private val GOLD = Particle.DustOptions(Color.fromRGB(255, 207, 31), 1.6f)
@@ -28,10 +30,13 @@ object KothOpening {
     private val VIOLET = Particle.DustOptions(Color.fromRGB(150, 70, 235), 1.7f)
     private val TEAR = Particle.DustOptions(Color.fromRGB(170, 215, 255), 1.4f)
 
-    fun play(plugin: JavaPlugin, lang: LangService, display: DisplayConfig, event: KothEvent, audience: List<Player>, sorrow: Boolean = false) {
+    fun play(plugin: JavaPlugin, lang: LangService, display: DisplayConfig, event: KothEvent, audience: List<Player>, theme: CrownTheme? = null,
+        hears: (Player) -> Boolean = { true }) {
+        val sorrow = theme != null
         if (audience.isEmpty()) return
         val name = event.arena.name.arenaComponent()
-        if (display.startTitle) {
+        if (display.startTitle && theme != null) theme.title(audience, ArenaName.plain(event.arena.name), theme.words.plain("watcher.koth.live_subtitle"))
+        else if (display.startTitle) {
             val title = Title.title(
                 lang.arenaMsg("koth.live_title", "koth_name" to name),
                 lang.msg("koth.live_subtitle"),
@@ -46,9 +51,9 @@ object KothOpening {
             ?: Location(world, (zone.minX + zone.maxX) / 2, zone.objectiveY, (zone.minZ + zone.maxZ) / 2)
         val viewers = audience.filter { it.isOnline && it.world.uid == world.uid }
         // A sinister call: a dying drone underneath, a deep bellow, then a second, higher bellow answering it.
-        // Each sound plays at the player's own position so everyone hears it, wherever they stand.
+        // Only players at the arena hear it, each at their own position so it is as clear at the edge as on the point.
         val sounds = net.badgersmc.ek.application.KothSounds
-        KothSoundPlayer.play(plugin, audience, if (sorrow) sounds.SORROW_OPENING else sounds.OPENING)
+        KothSoundPlayer.play(plugin, audience.filter(hears), if (sorrow) sounds.SORROW_OPENING else sounds.OPENING)
         burst(plugin, point, viewers, sorrow)
     }
 

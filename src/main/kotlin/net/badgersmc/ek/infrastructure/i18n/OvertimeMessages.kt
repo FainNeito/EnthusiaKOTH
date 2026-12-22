@@ -13,7 +13,8 @@ import java.time.Duration
 import java.util.Locale
 
 /** Nexus does not append new keys to a saved language file. Fall back without rewriting that file. */
-internal class OvertimeMessages(private val lang: LangService) {
+/** @param words the Crown KOTH's own wording; what it does not say is said as at any KOTH. */
+internal class OvertimeMessages(private val lang: LangService, private val words: WatcherWords? = null) {
     companion object {
         private val bundled by lazy {
             checkNotNull(OvertimeMessages::class.java.getResourceAsStream("/lang/en_US.yml"))
@@ -23,6 +24,7 @@ internal class OvertimeMessages(private val lang: LangService) {
 
     private fun line(name: String, vararg args: Pair<String, Component>): Component {
         val key = "koth.overtime.$name"
+        words?.takeIf { it.has("watcher.$key") }?.let { return it.line("watcher.$key", "target" to ConquestOvertime.HOLD_SECONDS, *args) }
         val template = lang.raw(key).takeUnless { it == key || it.isBlank() } ?: checkNotNull(bundled.getString(key))
         return MiniMessage.miniMessage().deserialize(template,
             Placeholder.component("prefix", lang.msg("prefix")),

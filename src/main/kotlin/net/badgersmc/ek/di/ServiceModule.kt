@@ -252,7 +252,13 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
             if (config().followWarzoneCombat) RuleSet.PERMISSIVE else config().rules.rules[family] ?: RuleSet.PERMISSIVE
         },
     )
+    private val watcherWords = net.badgersmc.ek.infrastructure.i18n.WatcherWords(langService)
+    private val watcherVoice = net.badgersmc.ek.infrastructure.bukkit.WatcherVoice(plugin, watcherWords)
     val worldGuardRegionService = WorldGuardRegionService()
+    private fun atArena(arena: net.badgersmc.ek.domain.KothArena, location: org.bukkit.Location): Boolean =
+        net.badgersmc.ek.application.ArenaArea.contains(arena, location, arena.worldGuardRegion
+            ?.takeIf { worldGuardRegionService.exists(arena.zone.worldName, it) }
+            ?.let { worldGuardRegionService.contains(arena.zone.worldName, it, location) })
     private fun captureAudience(event: net.badgersmc.ek.domain.KothEvent, player: org.bukkit.entity.Player): Boolean =
         config().captureNotificationRegions.any { region ->
             worldGuardRegionService.contains(event.arena.zone.worldName, region, player.location)
@@ -422,11 +428,13 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         notificationsEnabled = notificationPreferences::enabled,
         toggleNotifications = notificationPreferences::toggle,
         captureAudience = ::captureAudience,
+        atArena = { event, player -> atArena(event.arena, player.location) },
         scheduleSound = { delay, task -> plugin.server.scheduler.runTaskLater(plugin, Runnable { task() }, delay) },
         blitzRoundStarted = { round, event -> announceBlitzRound(round, event) },
         arenaWarmup = { arena -> maxOf(arenaBuildService.warmupSeconds(arena.id), crownArrival.buildSeconds(arena.id)?.plus(1) ?: 0) },
         liveEffects = { event, audience -> net.badgersmc.ek.infrastructure.bukkit.KothOpening.play(plugin, langService, config().display, event, audience,
-            sorrow = crownArrival.isFor(event.arena.id)); if (!event.isPrivateTest) crownArrival.live(event.arena.id) },
+            theme = crownTheme(event.arena.id), hears = { event.isPrivateTest || atArena(event.arena, it.location) }); if (!event.isPrivateTest) crownArrival.live(event.arena.id) },
+        theme = { event -> crownTheme(event.arena.id) },
     )
 
     /** Names the round and, unless it is the last, where and when the chain moves next. */
@@ -504,7 +512,9 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         stateStore = operationalState,
         clock = clock,
         exactWarningSink = { arenaId, seconds ->
-            val warning = langService.arenaMsg(
+            fun words(key: String, vararg values: Pair<String, Any?>) = if (crownTheme(arenaId) != null && watcherWords.has("watcher.$key"))
+                watcherWords.line("watcher.$key", *values) else langService.arenaMsg(key, *values)
+            val warning = words(
                 "koth.warning_starts_in",
                 "koth_name" to (arenas()[arenaId]?.name ?: arenaId).arenaComponent(),
                 "when" to ScheduleService.startsInSeconds(seconds),
@@ -616,6 +626,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
 
     val kothCommand = KothCommand(
         crownMonthly = crown?.monthly,
+        crownPreview = { crown, preview -> crownArrival.previewAs(crown, preview) },
         acceptCrownSacrifice = { id, revision, player -> crown?.crownEvents?.acceptHelmetSacrifice(id, revision, player) == true },
         acceptCrownBinding = { id, revision, player -> crown?.crownEvents?.acceptRecoveryBinding(id, revision, player) == true },
         openCrownFinals = crown?.let { module ->
@@ -754,7 +765,8 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
     private val crownArrival = net.badgersmc.ek.infrastructure.bukkit.CrownArrival(plugin, { arenas() },
         net.badgersmc.ek.infrastructure.bukkit.CrownNight(plugin, worldGuardRegionService::exists, worldGuardRegionService::contains)
-            .also { plugin.server.pluginManager.registerEvents(it, plugin) })
+            .also { plugin.server.pluginManager.registerEvents(it, plugin) },
+        wearer = { crown?.monthly?.wearer }, inArea = ::atArena)
         .also { plugin.server.pluginManager.registerEvents(it, plugin) }
     val arenaBuildService: net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService = net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService(
         plugin = plugin,
@@ -872,6 +884,9 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     }
 
     /** Crown announcements show the arena's styled name, and their accept command can be clicked to type it. */
+    /** The Crown KOTH has its own look, sounds and wording wherever the Watcher's arrival is switched on. */
+    private fun crownTheme(arenaId: String): net.badgersmc.ek.application.CrownTheme? = if (crownArrival.isFor(arenaId)) watcherVoice else null
+
     private fun broadcastCrown(key: String, values: List<Pair<String, String>>) {
         val message = crownMessage(key, values)
         Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
@@ -882,13 +897,13 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         val rendered = values.map { (name, value) ->
             name to when (name) {
                 "arena" -> (arenas()[value]?.name ?: value).arenaComponent()
-                "command" -> net.kyori.adventure.text.Component.text(value, net.kyori.adventure.text.format.TextColor.color(0xFFCF1F))
+                "command" -> net.kyori.adventure.text.Component.text(value, net.badgersmc.ek.infrastructure.i18n.WatcherWords.OCHRE)
                     .clickEvent(net.kyori.adventure.text.event.ClickEvent.suggestCommand(value))
                     .hoverEvent(net.kyori.adventure.text.event.HoverEvent.showText(net.kyori.adventure.text.Component.text("Click to type this command")))
                 else -> value
             }
         }
-        return langService.arenaMsg(key, *rendered.toTypedArray())
+        return watcherWords.line(key, *rendered.toTypedArray())
     }
 
     private fun registerCommand(cmd: KothCommand) {

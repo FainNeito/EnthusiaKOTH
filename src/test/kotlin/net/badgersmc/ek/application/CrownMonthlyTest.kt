@@ -119,16 +119,17 @@ class CrownMonthlyTest {
         assertNull(CrownMonthlySettlement.current(emptyList(), custody()))
     }
 
-    @Test fun `every Watcher voice is heard, overlapping and never twice in a row`() {
-        val clips = listOf("a:one", "a:two", "a:three", "a:four")
-        repeat(200) { seed ->
-            val plan = WatcherJumble.plan(clips, Random(seed))
-            assertEquals(WatcherJumble.LINES, plan.size)
-            assertEquals(clips.toSet(), plan.map { it.clip }.toSet())
-            plan.zipWithNext().forEach { (a, b) -> assertNotEquals(a.clip, b.clip); assertTrue(b.tick - a.tick in 7..23) }
-            assertTrue(plan.last().tick < 200 && plan.all { it.volume in 0.5f..0.95f && it.pitch in 0.7f..1.25f })
+    @Test fun `the crowd and the rattle are over before the Watcher says his one line`() {
+        val lines = listOf("b:one", "b:two", "b:three")
+        val said = (0 until 100).map { seed ->
+            val (crowd, rattle, line) = WatcherCrowning.plan("a:crowd", "a:rattle", lines, Random(seed))
+            assertEquals(listOf("a:crowd", "a:rattle"), listOf(crowd.clip, rattle.clip))
+            // The crowd lasts five seconds and the rattle under four, one inside the other.
+            assertTrue(line.tick >= crowd.tick + 100 + 20 && rattle.tick > crowd.tick && rattle.tick + 74 < crowd.tick + 100)
+            line.clip
         }
-        assertTrue(WatcherJumble.plan(emptyList(), Random(1)).isEmpty())
-        assertEquals(WatcherJumble.LINES, WatcherJumble.plan(listOf("a:one"), Random(1)).size)
+        assertEquals(lines.toSet(), said.toSet())
+        assertTrue(WatcherCrowning.plan(null, null, emptyList(), Random(1)).isEmpty())
+        assertEquals(listOf(WatcherCue(WatcherCrowning.CROWD_TICK, "b:one", 1f)), WatcherCrowning.plan(null, null, listOf("b:one"), Random(1)))
     }
 }
