@@ -443,3 +443,90 @@ crown-recovery:
   require-quest: unset
   activity-occurrences: []
   recovery-occurrences: []
+
+# Monthly solo KOTH for the Crown of Sorrow, in its own arena, open to everyone. The winner takes the Crown: the first
+# one ever if nobody has it, otherwise the same Crown from whoever wears it, online or not. A holder who wins keeps it.
+# Players must accept losing their worn helmet before they can score. Not available in this build until it is approved.
+# Turning it on or off needs a restart. See docs/crown-monthly.md for everything else that must be set.
+crown-monthly:
+  enabled: false
+  # An enabled arena used for nothing else. Ordinary KOTH rotations skip it.
+  arena: ""
+  # Change this when the rules players accept change.
+  revision: "monthly-1"
+  # First Saturday at 5 PM in general.timezone. week is 1, 2, 3, 4 or LAST.
+  week: 1
+  day: SATURDAY
+  time: "17:00"
+  # Optional first allowed date, such as "2027-01-01".
+  from: ""
+  # Announced this many hours before the start.
+  notice-hours: [72, 24, 1]
+
+# How the Crown arena wakes when its KOTH starts, in place of the usual opening: it takes longer to rise, night falls,
+# the Watcher comes together on the hill and leaves as the KOTH goes live, and the start has its own sound.
+# He has the Crown with him only while nobody wears it. Otherwise he comes empty-handed and points at whoever does.
+# While this is on, that arena's KOTH also has its own capture, lost, overtime and victory sounds, its own messages
+# (watcher: in the lang file) and no fireworks.
+# See him without a KOTH: /ekoth build <arena> preview, and add crown or empty to choose. Hear it: /ekoth sound crown-arrival,
+# crown-arrival-empty, crown-start, crown-capture, crown-lost, crown-overtime and crown-victory.
+crown-arrival:
+  enabled: false
+  # Empty uses crown-monthly's arena.
+  arena: ""
+  # How long this arena takes to rise, at least 13 so the Watcher's arrival fits.
+  build-seconds: 13
+  # The Watcher needs resource-pack/crown-arrival in the server pack. Without it Java players would see missing models,
+  # so turn this off until the pack has it. Players without the pack, and Bedrock players, never see him.
+  watcher: true
+  # Times a player's height, how far above the capture point his feet are, and how far away he can be seen.
+  size: 3.6
+  height: 0.0
+  range: 128
+  # His throat, then what he says with the Crown in his hand or without it, and once the KOTH is live. Only players in the
+  # arena's area hear him, or any of the start. Made by resource-pack/watcher_voices.py; Java only. Empty is silent.
+  voices:
+    rattle: "enthusia_crown:voice.rattle_far"
+    crown: "enthusia_crown:voice.try_it_on"
+    empty: "enthusia_crown:voice.that_isnt_yours"
+    start: "enthusia_crown:voice.only_one_of_you_goes_home"
+  # Night for players inside this WorldGuard region from the start until the arena comes down. Only what they see: the
+  # world's time does not change and no monsters spawn. Empty, or a region that does not exist, uses the arena's area.
+  night:
+    enabled: true
+    region: "warzone"
+
+# Played when the Crown settles on a new wearer, however they got it. Needs the Enthusia resource pack; Java only.
+crown-ceremony:
+  # The Last Watch's advancement sound.
+  earn-sound: "enthusia_last_watch:challenge.last_watch"
+  # A crowd whispering, almost too quiet to hear, and a throat rattling over it, all in the wearer's own head. Then silence,
+  # then one of these lines. Only the wearer hears it.
+  # Made by resource-pack/watcher_voices.py. Empty turns them off.
+  watcher-whispers: "enthusia_crown:voice.whispers"
+  watcher-rattle: "enthusia_crown:voice.rattle_close"
+  watcher-voices:
+    - "enthusia_crown:voice.dont_take_it_off"
+    - "enthusia_crown:voice.i_used_to_be_you"
+    - "enthusia_crown:voice.that_isnt_you"
+    - "enthusia_crown:voice.they_cant_find_you_here"
+    - "enthusia_crown:voice.i_remember_you"
+    - "enthusia_crown:voice.this_nightmare_will_never_end"
+
+# During the Crown KOTH, now and then one player at the arena is sent a line nobody else sees, and hears one of
+# these from just behind them. Nobody else hears it.
+crown-whispers:
+  enabled: true
+  every-seconds: 45
+  voices:
+    - "enthusia_crown:voice.i_remember_you"
+    - "enthusia_crown:voice.you_are_out_of_time"
+    - "enthusia_crown:voice.this_nightmare_will_never_end"
+    - "enthusia_crown:voice.there_you_are"
+    - "enthusia_crown:voice.somebody_lived_here"
+    - "enthusia_crown:voice.i_can_still_hear_you"
+    - "enthusia_crown:voice.used_to_live_there"
+    - "enthusia_crown:voice.say_that_again"
+    - "enthusia_crown:voice.dont_look_up"
+    - "enthusia_crown:voice.somebody_out_here"
+    - "enthusia_crown:voice.i_never_went_home"

@@ -99,6 +99,7 @@ internal object WeeklyCalendar {
 
     /** Recovered pending claims, late worlds, READY rows and crash-recovered ACTIVATING rows use the same fence. */
     fun admits(cfg: EnthusiaKothConfig, occurrence: ScheduledOccurrence, now: Instant): Boolean {
+        if (CrownMonthly.owns(occurrence.id)) return CrownMonthly.admits(cfg, occurrence, now)
         val schedule = cfg.schedule
         if (schedule.weekly == null) return !occurrence.id.startsWith(PREFIX)
         val preexisting = occurrence.instant < schedule.weekly.blitzFrom &&

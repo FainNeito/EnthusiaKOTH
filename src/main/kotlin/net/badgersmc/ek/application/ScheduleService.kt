@@ -305,8 +305,9 @@ class ScheduleService(
     fun occurrencesForDate(date: LocalDate): List<ScheduledOccurrence> {
         val cfg = cfgLoader()
         if (!cfg.schedule.enabled) return emptyList()
-        if (cfg.schedule.weekly != null) return WeeklyCalendar.occurrences(cfg, date)
-        val result = mutableListOf<ScheduledOccurrence>()
+        val order = compareBy<ScheduledOccurrence> { it.instant }.thenBy { it.id }
+        if (cfg.schedule.weekly != null) return (WeeklyCalendar.occurrences(cfg, date) + listOfNotNull(CrownMonthly.on(cfg, date))).sortedWith(order)
+        val result = listOfNotNull(CrownMonthly.on(cfg, date)).toMutableList()
         val roster = scheduleRoster(cfg, arenas())
         addArenaOccurrences(date, cfg.schedule.zone, result, roster)
         addLegacyOccurrences(date, cfg.schedule.zone, cfg, result, roster)
@@ -358,6 +359,7 @@ class ScheduleService(
         val roster = scheduleRoster(cfg, candidates)
         var date = startDate
         while (!date.isAfter(endDate)) {
+            CrownMonthly.on(cfg, date)?.let(result::add)
             if (cfg.schedule.weekly != null) {
                 result += WeeklyCalendar.occurrences(cfg, date)
             } else {
@@ -380,6 +382,8 @@ class ScheduleService(
             cfg.arenas.forEach { (id, a) -> if (a.enabled) put(id, ScheduleArena(id, a.family, a.ignoreFactions, a.schedule)) }
             // The preview may supply edited schedule values for an already loaded arena.
             loaded.forEach { (id, a) -> if (cfg.arenas[id]?.enabled != false) put(id, ScheduleArena(id, a.family, a.ignoreFactions, a.schedule)) }
+            // The Crown's arena belongs to its monthly event and is never drawn for an ordinary slot.
+            cfg.crownMonthly?.let { remove(it.arena) }
         }.values
 
     private fun addArenaOccurrences(

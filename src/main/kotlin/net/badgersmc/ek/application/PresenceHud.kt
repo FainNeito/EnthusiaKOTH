@@ -7,15 +7,21 @@ import net.kyori.adventure.text.minimessage.tag.standard.StandardTags
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import net.badgersmc.ek.domain.ArenaName
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
+import net.kyori.adventure.text.format.Style
 import net.kyori.adventure.text.format.TextColor
+import net.badgersmc.ek.infrastructure.i18n.WatcherWords
 import net.kyori.adventure.text.format.TextDecoration.BOLD
 
 internal object PresenceHud {
-    private val gold = TextColor.color(0xffcf1f)
+    class Palette(val gold: TextColor, val cream: TextColor, val coral: Style, val quiet: TextColor, val ranks: List<TextColor>) {
+        val divider = Component.text("  •  ", quiet)
+    }
     private val cream = TextColor.color(0xfff6e0)
-    private val coral = TextColor.color(0xff6649)
-    private val ranks = listOf(gold, TextColor.color(0xd6e3ee), TextColor.color(0xf59956))
-    private val divider = Component.text("  •  ", TextColor.color(0xbfae98))
+    private val usual = TextColor.color(0xffcf1f).let { gold -> Palette(gold, cream, Style.style(TextColor.color(0xff6649)), TextColor.color(0xbfae98),
+        listOf(gold, TextColor.color(0xd6e3ee), TextColor.color(0xf59956))) }
+    /** The Watcher's colours, for the Crown KOTH. What is urgent trembles. */
+    val WATCHER = Palette(WatcherWords.OCHRE, WatcherWords.BONE, WatcherWords.trembling(WatcherWords.WOUND), WatcherWords.ASH,
+        listOf(WatcherWords.BLOOD, WatcherWords.OCHRE, WatcherWords.ASH))
 
     private val guildStyles = MiniMessage.builder().tags(
         net.kyori.adventure.text.minimessage.tag.resolver.TagResolver.resolver(
@@ -93,11 +99,11 @@ internal object PresenceHud {
     // Do not inherit guild tag colors, custom fonts or decorations in the compact HUD.
     fun guildHudLabel(raw: String, limit: Int = 16): Component = clippedGuild(guildGlyphs(raw), limit)
 
-    fun standings(time: String, leaders: List<Pair<String, Int>>, guild: Boolean = false): Component {
+    fun standings(time: String, leaders: List<Pair<String, Int>>, guild: Boolean = false, palette: Palette? = null): Component = with(palette ?: usual) {
         val bar = Component.text()
         if (time.startsWith("OVERTIME • ")) {
-            bar.append(Component.text("OVERTIME", coral, BOLD))
-                .append(Component.text(" • ", TextColor.color(0xbfae98)))
+            bar.append(Component.text("OVERTIME", coral.decorate(BOLD)))
+                .append(Component.text(" • ", quiet))
         }
         bar.append(Component.text(time.removePrefix("OVERTIME • "), gold))
         val rows = leaders.take(ranks.size)
@@ -113,14 +119,14 @@ internal object PresenceHud {
             bar.append(divider).append(Component.text("#${i + 1}", ranks[i], BOLD))
                 .append(Component.text(" ", cream).append(short).appendSpace()).append(Component.text(points, gold))
         }
-        return bar.build()
+        bar.build()
     }
 
-    fun score(guild: Boolean, points: Int?): Component {
+    fun score(guild: Boolean, points: Int?, palette: Palette? = null): Component = with(palette ?: usual) {
         val line = Component.text().append(Component.text(if (guild) "GUILD" else "SOLO", gold, BOLD))
             .append(divider)
-        if (points == null) return line.append(Component.text("Ineligible to score", coral)).build()
-        return line.append(Component.text("$points " + if (points == 1) "pt" else "pts", cream))
+        if (points == null) return@with line.append(Component.text("Ineligible to score", coral)).build()
+        line.append(Component.text("$points " + if (points == 1) "pt" else "pts", cream))
             .append(divider).append(Component.text("+1/s", gold, BOLD)).build()
     }
 }

@@ -489,4 +489,109 @@ crown:
   sacrifice-accepted: "<prefix><color:#fff6e0>You accepted the helmet sacrifice for this Crown final."
   sacrifice-refused: "<prefix><color:#ffd0c6>That Crown final is unavailable or has already started."
   usage: "<prefix><color:#fff6e0>Accept a Crown final before it starts: <color:#ffcf1f>/ekoth crown accept-binding <final> <revision></color> for a recovery final, or <color:#ffcf1f>/ekoth crown accept-helmet-loss <final> <revision></color> for the first final, which permanently consumes your equipped helmet."
+  monthly-notice-unclaimed: "<eye><bone>The Crown of Sorrow has no owner. Win the solo Crown KOTH at <ochre><arena></ochre> on <ochre><when></ochre> to claim it. <shiver>He is holding it out to someone.</shiver>"
+  monthly-notice-held: "<eye><ochre><holder></ochre> <bone>wears the Crown of Sorrow. Win the solo Crown KOTH at <ochre><arena></ochre> on <ochre><when></ochre> and it is yours, whether or not they show up. <shiver>He has already seen their face.</shiver>"
+  monthly-notice-owed: "<eye><ochre><holder></ochre> <bone>has not come back for the Crown of Sorrow. When the solo Crown KOTH starts at <ochre><arena></ochre> on <ochre><when></ochre>, it goes to whoever wins. <shiver>It does not like to wait.</shiver>"
+  monthly-unclaimed: "<eye><ochre><player></ochre> <bone>won the Crown KOTH but is not here. The Crown of Sorrow waits for them until the next one starts. <shiver>So does he.</shiver>"
+  monthly-expired: "<eye><ochre><player></ochre> <bone>never came back for the Crown of Sorrow. It goes to whoever wins it now. <shiver>They think that means they got away.</shiver>"
+  monthly-prompt: "<eye><bone>This is the Crown KOTH. If you win, the Crown of Sorrow replaces the helmet you are wearing and <blood>that helmet is destroyed</blood>. You can't score until you accept: <command> <shiver>He will know if you do.</shiver>"
+  monthly-accepted: "<eye><wound>Good.</wound> <bone>You accepted, and can now score at <ochre><arena></ochre>. Wear a helmet you can lose."
+  monthly-closed: "<eye><ash>There is no Crown KOTH to accept right now."
+  monthly-schedule: "<ochre>Crown of Sorrow KOTH <ash>• <bone><arena> • <when>"
+  monthly-usage: "<eye><bone>Accept the Crown KOTH's terms with <ochre>/ekoth crown accept</ochre>. If you win, the Crown replaces and destroys the helmet you are wearing."
+  monthly-won: |-
+    <eye><bone>The Crown of Sorrow has settled on <ochre><player></ochre>. <wound>They don't know what they have done.</wound>
+    <eye><bone>The Crown of Sorrow has settled on <ochre><player></ochre>. <wound>It is already looking through them.</wound>
+    <eye><bone>The Crown of Sorrow has settled on <ochre><player></ochre>. <wound>That is not a prize.</wound>
+  monthly-kept: "<eye><ochre><player></ochre> <bone>won the Crown KOTH and keeps the Crown of Sorrow. <shiver>It has grown used to them.</shiver>"
   schedule-id: "<color:#bfae98>Schedule ID (<mode>): <color:#fff6e0><id>"
+
+# What the Crown KOTH says in place of the koth: lines above, in the Watcher's colours. Where a message has several rows,
+# one is picked each time. Colours: <bone> <blood> <ochre> <ash>. Trembling text: <shiver> and <wound>, for players whose
+# pack holds crown-text. <eye> is his mark. A message missing here uses its ordinary one.
+watcher:
+  koth:
+    rising: |-
+      <eye><ochre><koth_name></ochre> <bone>remembers its shape. The KOTH begins in <ochre><seconds>s</ochre>. <shiver>Something else is coming up with it.</shiver>
+      <eye><bone>The ground opens at <ochre><koth_name></ochre>. The KOTH begins in <ochre><seconds>s</ochre>. <shiver>Do not wave.</shiver>
+    rising_actionbar: "<ochre><koth_name></ochre> <bone>wakes in <wound><seconds>s</wound>"
+    begin: |-
+      <eye><ochre><koth_name></ochre> <bone>is open at <ochre><location></ochre>. <shiver>One of you will not leave alone.</shiver>
+      <eye><ochre><koth_name></ochre> <bone>is open at <ochre><location></ochre>. <shiver>He has gone. He has not gone far.</shiver>
+    live_subtitle: |-
+      take the hill
+      you were told not to come
+      it has to be one of you
+    enter: |-
+      <eye><ochre><entered></ochre> <bone>stands on <ochre><koth_name></ochre>. Theirs in <captime>. <shiver>He noticed.</shiver>
+      <eye><ochre><entered></ochre> <bone>stands on <ochre><koth_name></ochre>. Theirs in <captime>. <shiver>Look how still it went.</shiver>
+      <eye><ochre><entered></ochre> <bone>stands on <ochre><koth_name></ochre>. Theirs in <captime>. <shiver>That is where the last one stood.</shiver>
+    leave: |-
+      <eye><ochre><left></ochre> <bone>let go of <ochre><koth_name></ochre> with <time_left> left. <shiver>It did not let go of them.</shiver>
+      <eye><ochre><left></ochre> <bone>let go of <ochre><koth_name></ochre> with <time_left> left. <shiver>He is disappointed.</shiver>
+    capping: |-
+      <eye><ochre><capping></ochre> <bone>still holds <ochre><koth_name></ochre>. <time_left> left. <shiver>Something is counting with them.</shiver>
+      <eye><ochre><capping></ochre> <bone>still holds <ochre><koth_name></ochre>. <time_left> left. <shiver>Nobody is breathing up there.</shiver>
+    capture: |-
+      <eye><ochre><captured></ochre> <bone>took <ochre><koth_name></ochre>. <wound>You don't know what you have done.</wound>
+      <eye><ochre><captured></ochre> <bone>took <ochre><koth_name></ochre>. <wound>He was hoping it would be you.</wound>
+      <eye><ochre><captured></ochre> <bone>took <ochre><koth_name></ochre>. <wound>Now hold still.</wound>
+    ended: "<eye><ochre><koth_name></ochre> <blood>was forced shut. <shiver>That does not mean he left.</shiver>"
+    no_captures: "<eye><bone>Nobody took the hill. <shiver>He can wait longer than you can.</shiver>"
+    no_winner_unopposed: "<eye><ochre><captured></ochre> <bone>held <ochre><koth_name></ochre>, but nobody stood against them, so nothing was won. <shiver>He wanted to see it taken.</shiver>"
+    no_winner_sides: "<eye><ochre><captured></ochre> <bone>held <ochre><koth_name></ochre>, but not enough people took part, so there is no winner this time. <shiver>Bring someone.</shiver>"
+    no_winner_unverified: "<eye><ochre><captured></ochre> <bone>held <ochre><koth_name></ochre>, but the win could not be verified, so there is no winner this time. Staff can review it."
+    no_winner: "<eye><ochre><koth_name></ochre> <bone>closed without a winner. <shiver>He is still holding the door.</shiver>"
+    warning_starts_in: |-
+      <eye><ochre><koth_name></ochre> <bone>starts in <ochre><when></ochre>. <shiver>He is early.</shiver>
+      <eye><ochre><koth_name></ochre> <bone>starts in <ochre><when></ochre>. <shiver>You can still go home.</shiver>
+    reminder: "<eye><ochre><koth_name></ochre> <bone>is still open. <ochre><capper></ochre> has it. <ash>(<time_left>)</ash> <shiver>He keeps looking at the rest of you.</shiver>"
+    result: "<eye><ash>Your KOTH result is in /ekoth results. <shiver>So is your name.</shiver>"
+    actionbar:
+      capturing: "<ochre><koth_name></ochre> <ash>[</ash><progress_bar><ash>]</ash> <bone><time_left> left"
+      contested: "<wound>You are not alone up here.</wound> <bone>Clear the point"
+      held: "<ochre><capper></ochre> <bone>still holds <ochre><koth_name></ochre>. Stay on the point to take it"
+      starting: "<bone>You are on <ochre><koth_name></ochre>. <shiver>Don't turn round.</shiver>"
+    overtime:
+      rules: "<eye><ochre><mode></ochre><ash> • </ash><bone>Each <unit> on the hill earns <ochre>1 point per second</ochre>, even when contested. Highest score wins. <tie> <blood>No invisibility on the hill.</blood> <shiver>He sees you anyway.</shiver>"
+      title: "IT ISN'T OVER"
+      subtitle: "hold the hill for <target>s"
+      tied: "<eye><blood>The clock stopped.</blood> <ochre><koth_name></ochre> <bone>has not chosen. <ochre>Tied leaders:</ochre> hold the hill alone for <ochre><target> seconds</ochre>. <blood><seconds> seconds remain.</blood> <shiver>He likes this part.</shiver>"
+      open: "<eye><blood>The clock stopped.</blood> <ochre><koth_name></ochre> <bone>has not chosen. <ochre>Anyone:</ochre> hold the hill alone for <ochre><target> seconds</ochre>. <blood><seconds> seconds remain.</blood> <shiver>He likes this part.</shiver>"
+      header: "<wound>OVERTIME</wound><ash>  •  </ash><ochre><time></ochre><ash>  •  </ash>"
+      holding: "<bone><capper>  <ochre><held>/<target>s"
+      contested: "<wound>CONTESTED</wound><ash>  •  </ash><bone>Hold reset"
+      blocked: "<bone>Only tied leaders can capture"
+      empty: "<shiver>Somebody has to.</shiver>"
+      repeat: "<eye><ochre><captured></ochre> <bone>took <koth_name>, but has beaten the same people too often, so it does not count. <shiver>He is bored of them.</shiver>"
+      unranked: "<eye><ochre><captured></ochre> <bone>took <koth_name>, but not enough people took part, so it does not count. <shiver>Bring someone.</shiver>"
+      unopposed: "<eye><ochre><captured></ochre> <bone>took <koth_name>, but nobody stood against them, so it does not count. <shiver>He wanted to see it taken.</shiver>"
+      unused: "<eye><bone>Nobody fought for <koth_name>, so it is cancelled. <shiver>He can wait longer than you can.</shiver>"
+      win: "<eye><ochre><captured></ochre> <bone>held on longest and took <ochre><koth_name></ochre> in <blood>overtime</blood>. <wound>You don't know what you have done.</wound>"
+      decision: "<eye><ochre><captured></ochre> <bone>takes <ochre><koth_name></ochre> on <basis>. <wound>He decided a while ago.</wound>"
+      timeout: "<eye><bone>Nobody held <ochre><koth_name></ochre> long enough. <shiver>Next time he will help.</shiver>"
+  bossbar:
+    open: "<ochre><koth_name></ochre> <ash>|</ash> <bone>nobody <ash>|</ash> <ochre><time></ochre>"
+    held: "<ochre><koth_name></ochre> <ash>|</ash> <bone><capper></bone> <ash>|</ash> <ochre><time></ochre>"
+    contested: "<ochre><koth_name></ochre> <ash>|</ash> <wound><capper></wound> <ash>|</ash> <ochre><time></ochre>"
+  # Across the winner's screen, and everyone else's. The big line is the winner's name.
+  won: |-
+    you don't know what you have done
+    don't take it off
+    he was hoping it would be you
+  lost: |-
+    they don't know what they have done
+    be glad it wasn't you
+    don't look at them for too long
+  # While the match runs, one of these goes to one player at the arena, and nobody else.
+  whispers: |-
+    <shiver>You don't know what you are doing.</shiver>
+    <shiver>Not that way.</shiver>
+    <shiver>I can hear you deciding.</shiver>
+    <shiver>You counted the others. Count again.</shiver>
+    <shiver>Your hands look tired.</shiver>
+    <shiver>I kept your place.</shiver>
+    <shiver>You have stood here before.</shiver>
+    <shiver>It fits you. I checked.</shiver>
+    <shiver>Only you got this one.</shiver>
+    <shiver>Stop looking at the sky.</shiver>

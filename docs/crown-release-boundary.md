@@ -4,10 +4,12 @@ This release includes the recovery and final-event source for review and its iso
 
 ## What ships inactive
 
-- `CrownRelease` has a source-level hold. Neither the quest nor the recovery flag, even if set in an existing configuration file, can create the module. No separate runtime override exists.
+- `CrownRelease` has a source-level hold. Neither the quest, the recovery nor the monthly flag, even if set in an existing configuration file, can create the module. No separate runtime override exists.
 - With the module absent there is no Crown database initialization, worker, provider lookup for custody, special announcement, schedule ID hint, consent path, helmet exchange or inventory change. Ordinary matches still use the existing progression store directly.
 - Normal queue processing does not issue `DISCARDED` records or wait on a Crown binding. It keeps the previous retry and schedule cursor behavior. If a machine already contains an unfinished preview discard, the normal queue will not silently replay or clear it. Reconcile that evidence separately before using a preview machine for another purpose. See [rollback notes](crown-rollback.md).
 - The legacy claim hold remains independent of this module. Displaying the future quest is not a grant. No new command should be exposed to players by this release.
+
+The [monthly Crown KOTH](crown-monthly.md) sits behind the same hold. Its guide records isolated-server evidence toward the points below; it does not lift the hold.
 
 ## Before a separate activation review
 

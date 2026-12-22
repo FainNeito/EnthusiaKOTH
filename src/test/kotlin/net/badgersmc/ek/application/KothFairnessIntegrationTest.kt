@@ -184,7 +184,7 @@ class KothFairnessIntegrationTest {
     }
 
     private fun service(minimumTeams: Int = 0, mute: Boolean = false, localAudience: Boolean = false, presence: Boolean = false,
-                        scheduled: KothArena? = null): KothService {
+                        scheduled: KothArena? = null, atArena: ((Player) -> Boolean)? = null): KothService {
         val lang = mockk<LangService>(relaxed = true)
         every { lang.msg(any(), *anyVararg()) } answers { Component.text(firstArg<String>()) }
         return KothService(
@@ -197,6 +197,7 @@ class KothFairnessIntegrationTest {
             legacyRewards = payoutJournal(),
             objectiveMarkerService = mockk(relaxed = true),
             captureAudience = { _, player -> !localAudience || player in localPlayers },
+            atArena = { _, player -> atArena?.invoke(player) ?: (!localAudience || player in localPlayers) },
             scheduleSound = { delay, action -> delayedSounds.add(delay to action); Unit },
         )
     }
@@ -362,6 +363,19 @@ class KothFairnessIntegrationTest {
         net.badgersmc.ek.config.VICTORY_TRIUMPH.forEach { note ->
             verify(exactly = 1) { capper.playSound(any<org.bukkit.Location>(), note.sound, org.bukkit.SoundCategory.PLAYERS, note.volume, note.pitch) }
         }
+        verify(exactly = 0) { idle.playSound(any<org.bukkit.Location>(), any<String>(), any<org.bukkit.SoundCategory>(), any<Float>(), any<Float>()) }
+    }
+
+    @Test fun `only players at the arena hear it end, whichever regions hear captures`() {
+        val service = service(atArena = { it === capper })
+        assertTrue(service.startEvent(arena(), teamMode = TeamMode.GUILD))
+        service.tick(); delayedSounds.clear()
+        io.mockk.clearMocks(idle, answers = false)
+        service.tick()
+        assertEquals(TRIUMPH_DELAYS, delayedSounds.map { it.first })
+        delayedSounds.forEach { it.second() }
+        val last = net.badgersmc.ek.config.VICTORY_TRIUMPH.last()
+        verify(exactly = 1) { capper.playSound(any<org.bukkit.Location>(), last.sound, org.bukkit.SoundCategory.PLAYERS, last.volume, last.pitch) }
         verify(exactly = 0) { idle.playSound(any<org.bukkit.Location>(), any<String>(), any<org.bukkit.SoundCategory>(), any<Float>(), any<Float>()) }
     }
 

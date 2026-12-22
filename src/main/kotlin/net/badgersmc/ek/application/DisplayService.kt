@@ -3,6 +3,7 @@ package net.badgersmc.ek.application
 import net.badgersmc.ek.infrastructure.i18n.arenaComponent
 import net.badgersmc.ek.infrastructure.i18n.arenaLegacyText
 import net.badgersmc.ek.infrastructure.i18n.arenaMsg
+import net.badgersmc.ek.infrastructure.i18n.WatcherWords
 import net.badgersmc.ek.config.DisplayConfig
 import net.badgersmc.ek.domain.KothEvent
 import net.kyori.adventure.bossbar.BossBar
@@ -34,7 +35,7 @@ class DisplayService(
     fun showKoth(kothName: String, capper: String?, timeLeft: String, contested: Boolean,
                  progress: Float, audience: Collection<Player>, isPublic: Boolean,
                  settings: DisplayConfig = DisplayConfig(), event: KothEvent? = null, displayName: String = kothName,
-                 standings: List<Pair<String, Int>> = emptyList()) {
+                 standings: List<Pair<String, Int>> = emptyList(), words: WatcherWords? = null) {
         val guild = event?.guildScoring == true
         val holder = capper?.let { PresenceHud.teamLabel(it, guild) }
         fun nameForHud(guildId: UUID?, fallback: String): String = guildId?.let(canonicalGuildName) ?: fallback
@@ -52,7 +53,11 @@ class DisplayService(
             val hudStandings = if (guild) standings.take(3).mapIndexed { index, (name, score) ->
                 nameForHud(orderedTeams.getOrNull(index)?.first?.id, name) to score
             } else standings
-            PresenceHud.standings(timeLeft, hudStandings, guild)
+            PresenceHud.standings(timeLeft, hudStandings, guild, if (words == null) null else PresenceHud.WATCHER)
+        } else if (words != null) {
+            if (hudHolder != null) words.line(if (contested) "watcher.bossbar.contested" else "watcher.bossbar.held",
+                "koth_name" to displayName.arenaComponent(), "capper" to hudHolder, "time" to timeLeft)
+            else words.line("watcher.bossbar.open", "koth_name" to displayName.arenaComponent(), "time" to timeLeft)
         } else if (settings.bossbarTitle.isNotBlank()) net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(
             settings.bossbarTitle,
             net.kyori.adventure.text.minimessage.tag.resolver.Placeholder.component("koth_name", displayName.arenaComponent()),
@@ -67,6 +72,7 @@ class DisplayService(
             val state = bars.getOrPut(kothName) { Bar(BossBar.bossBar(text, progress.coerceIn(0f, 1f), BossBar.Color.RED, BossBar.Overlay.PROGRESS), emptySet(), isPublic) }
             state.bar.name(text); state.bar.progress(progress.coerceIn(0f, 1f))
             state.bar.color(when {
+                words != null -> BossBar.Color.RED
                 event?.arena?.teamObjective != true -> runCatching { BossBar.Color.valueOf(settings.bossbarColor) }.getOrDefault(BossBar.Color.RED)
                 contested -> BossBar.Color.RED
                 event.guildScoring -> BossBar.Color.YELLOW
