@@ -22,6 +22,39 @@ object KothSounds {
         SoundLayer("minecraft:entity.elder_guardian.curse", 0.35f, 0.5f, 14L, master = true),
     )
 
+    /**
+     * Under the Crown arena as it wakes: a cave's breath, a heartbeat as each of the Watcher's limbs joins, a cry as his
+     * eyes light over his shoulder, then near silence for him to stand in. The Crown rings when he catches it. Timed to
+     * [WatcherArrival].
+     */
+    val SORROW_ARRIVAL = listOf(
+        layer(0, "ambient.cave", 0.8f, 0.5f), layer(0, "block.beacon.ambient", 0.7f, 0.5f),
+        layer(10, "entity.warden.heartbeat", 0.8f, 0.5f), layer(14, "entity.warden.heartbeat", 0.8f, 0.6f),
+        layer(30, "entity.warden.heartbeat", 0.95f, 0.5f), layer(42, "entity.warden.heartbeat", 0.9f, 0.55f), layer(46, "entity.warden.heartbeat", 0.9f, 0.65f),
+        layer(56, "entity.warden.heartbeat", 1f, 0.5f), layer(76, "block.bone_block.hit", 0.7f, 0.5f),
+        layer(WatcherArrival.EYES_OPEN.toLong(), "block.sculk_shrieker.shriek", 0.4f, 0.5f), layer(WatcherArrival.EYES_OPEN + 4L, "entity.enderman.stare", 0.3f, 0.5f),
+        layer(100, "block.beacon.ambient", 0.6f, 0.5f), layer(WatcherArrival.LANDS.toLong(), "entity.warden.step", 0.9f, 0.5f),
+        layer(WatcherArrival.LANDS + 2L, "block.amethyst_block.resonate", 0.6f, 0.5f), layer(146, "item.trident.return", 0.6f, 0.5f),
+        layer(WatcherArrival.CAUGHT.toLong(), "item.armor.equip_netherite", 1f, 0.6f), layer(WatcherArrival.CAUGHT.toLong(), "block.bell.resonate", 0.5f, 0.8f),
+        layer(WatcherArrival.CROWNED.toLong(), "item.armor.equip_netherite", 1f, 0.5f), layer(WatcherArrival.CROWNED.toLong(), "block.respawn_anchor.set_spawn", 0.6f, 0.5f),
+        layer(WatcherArrival.CROWNED + 4L, "entity.warden.sonic_charge", 0.7f, 0.5f), layer(202, "block.respawn_anchor.deplete", 0.5f, 0.5f),
+    ) + WatcherArrival.bursts.flatMap { burst ->
+        // A crackle each time he breaks up, and a low tear under the hard ones.
+        listOfNotNull(layer(burst.at.toLong(), "block.sculk_sensor.clicking", 0.35f + 0.35f * burst.strength, 2f),
+            layer(burst.at + 2L, "entity.enderman.teleport", 0.3f, 0.5f).takeIf { burst.strength == 1f })
+    }
+
+    /** The Crown KOTH going live, in place of [OPENING]: a dull burst, then a bell tolled twice with its hum left hanging. */
+    val SORROW_OPENING = listOf(
+        SoundLayer("minecraft:entity.warden.sonic_boom", 0.6f, 0.5f, 0L, master = true),
+        SoundLayer("minecraft:block.end_portal.spawn", 0.4f, 0.5f, 0L, master = true),
+        SoundLayer("minecraft:block.bell.use", 1.0f, 0.5f, 4L, master = true),
+        SoundLayer("minecraft:block.bell.resonate", 0.8f, 0.5f, 6L, master = true),
+        SoundLayer("minecraft:entity.elder_guardian.curse", 0.35f, 0.5f, 10L, master = true),
+        SoundLayer("minecraft:block.bell.use", 0.9f, 0.5f, 34L, master = true),
+        SoundLayer("minecraft:ambient.cave", 0.6f, 0.5f, 36L, master = true),
+    )
+
     /** One war horn, thunder, then two descending tolls. No custom pack or world effects. */
     val OVERTIME = listOf(
         layer(0, "item.goat_horn.sound.1", 0.75f, 0.8f),
@@ -31,7 +64,7 @@ object KothSounds {
     )
 
     /** In the order a KOTH plays them. */
-    val NAMES = listOf("start", "capture", "lost", "overtime", "victory")
+    val NAMES = listOf("start", "capture", "lost", "overtime", "victory", "crown-arrival", "crown-start")
 
     /** A note block's pitch for a note [semitones] above F#3, the lowest it plays (F#3 = 0.5, F#4 = 1.0, F#5 = 2.0). */
     private fun note(semitones: Int): Float = Math.pow(2.0, (semitones - 12) / 12.0).toFloat()
@@ -102,6 +135,8 @@ object KothSounds {
     fun cue(name: String, sounds: CaptureSoundsConfig): List<SoundLayer> = when (val resolved = resolve(name)) {
         "start" -> OPENING
         "overtime" -> OVERTIME
+        "crown-arrival" -> SORROW_ARRIVAL
+        "crown-start" -> SORROW_OPENING
         "capture" -> listOf(sounds.capture, sounds.captureAccent, sounds.captureAccent2, sounds.captureAccent3).layers()
         "lost" -> listOf(sounds.lost).layers()
         "victory" -> sounds.victoryNotes().layers()

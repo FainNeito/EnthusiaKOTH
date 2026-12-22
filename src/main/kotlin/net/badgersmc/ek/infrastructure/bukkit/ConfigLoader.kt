@@ -46,6 +46,7 @@ class ConfigLoader(private val plugin: JavaPlugin) {
             timezone = zone,
             manualStart = ManualStartConfigLoader.load(config),
             schedule = ScheduleConfigLoader.load(config, zone),
+            crownMonthly = CrownMonthlyLoader.load(config, plugin.logger::severe),
             flares = FlareConfigLoader.load(config),
             progressBar = ProgressBarConfigLoader.load(config),
             reminders = ReminderConfigLoader.load(config),

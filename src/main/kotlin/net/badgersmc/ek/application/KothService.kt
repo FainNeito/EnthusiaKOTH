@@ -105,6 +105,8 @@ class KothService(
     /** The dramatic opening when a KOTH goes live: title, sounds and effects for [audience]. */
     private val liveEffects: (KothEvent, List<Player>) -> Unit = { _, _ -> },
     val legacyRewards: LegacyRewardJournal? = null,
+    /** False for a player who must agree to an event's terms first: they neither score nor contest until they do. */
+    private val mayScore: (KothEvent, Player) -> Boolean = { _, _ -> true },
 ) {
     private val overtimeMessages = OvertimeMessages(lang)
     private val captureSoundLimiter = CaptureSoundLimiter()
@@ -805,7 +807,7 @@ class KothService(
     private fun playersInStaticCaptureZone(event: KothEvent): List<Player> =
         Bukkit.getOnlinePlayers().filter { player ->
             player.isValid && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
-                event.isParticipant(player.uniqueId) && event.arena.zone.contains(player.location)
+                event.isParticipant(player.uniqueId) && event.arena.zone.contains(player.location) && mayScore(event, player)
         }
 
     /** A moving point has its own marker that follows it; a fixed outline would sit where the point started. */
@@ -837,7 +839,7 @@ class KothService(
             val location = player.location
             player.isValid && !player.isDead && player.gameMode != GameMode.SPECTATOR &&
                 event.isParticipant(player.uniqueId) && player.world.name == arena.zone.worldName &&
-                isMovingCaptureEligible(arena.zone, location.x, location.y, location.z, x, z)
+                isMovingCaptureEligible(arena.zone, location.x, location.y, location.z, x, z) && mayScore(event, player)
         }
     }
 
@@ -1341,12 +1343,13 @@ class KothService(
 
     private fun fenced(next: QueuedEvent, now: Instant, arena: KothArena?, cfg: EnthusiaKothConfig): Boolean {
         if (next.startSource != EventKind.SCHEDULED) return false
-        if (cfg.schedule.weekly == null && next.occurrenceId?.startsWith("weekly:") != true) return false
+        val crown = CrownMonthly.owns(next.occurrenceId)
+        if (!crown && cfg.schedule.weekly == null && next.occurrenceId?.startsWith("weekly:") != true) return false
         if (now < next.scheduledAt) return true
         val item = ScheduledOccurrence(next.occurrenceId.orEmpty(), next.arenaId, next.scheduledAt, next.teamMode)
         val preset = BlitzRound.parse(item.id)?.rule(cfg.schedule.weekly)
         if (preset == next.blitzRule && WeeklyCalendar.admits(cfg, item, now) &&
-            (arena == null || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
+            (arena == null || crown || cfg.schedule.weekly?.permits(arena.id, arena.family) != false)) return false
         logger("Skipping fenced KOTH slot ${next.occurrenceId} at ${next.scheduledAt}", null)
         removeInvalidQueued(next)
         return true

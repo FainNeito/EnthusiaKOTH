@@ -1,7 +1,7 @@
 package net.badgersmc.ek.domain
 
 /** Pure eligibility decisions. This policy neither persists progress nor awards items. */
-enum class CrownEventPurpose { ORDINARY, FIRST_CROWN_FINAL, RECOVERY_CROWN_FINAL, HOLDER_CHALLENGE }
+enum class CrownEventPurpose { ORDINARY, FIRST_CROWN_FINAL, RECOVERY_CROWN_FINAL, HOLDER_CHALLENGE, MONTHLY_CROWN }
 
 enum class CrownResultDecision { REJECTED, HOLD_FOR_REVIEW, QUEST_PROGRESS, FIRST_AWARD_CANDIDATE, RECOVERY_AWARD_CANDIDATE }
 
@@ -34,6 +34,8 @@ object CrownEventPolicy {
         }
         return when (e.purpose) {
             CrownEventPurpose.ORDINARY, CrownEventPurpose.HOLDER_CHALLENGE -> CrownResultDecision.QUEST_PROGRESS
+            // The monthly Crown KOTH has no quest; CrownMonthlySettlement decides what its winner receives.
+            CrownEventPurpose.MONTHLY_CROWN -> CrownResultDecision.REJECTED
             CrownEventPurpose.FIRST_CROWN_FINAL -> if (e.finalAcknowledgementVerified) {
                 CrownResultDecision.FIRST_AWARD_CANDIDATE
             } else CrownResultDecision.REJECTED

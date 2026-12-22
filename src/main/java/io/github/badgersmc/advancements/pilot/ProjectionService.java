@@ -67,6 +67,11 @@ public interface ProjectionService {
     );
     void celebrate(Plugin owner, String namespace, Player player, String key);
 
+    /** The current renderer can celebrate without a chat announcement; an older one keeps its own behaviour. */
+    default void celebrate(Plugin owner, String namespace, Player player, String key, boolean announce) {
+        celebrate(owner, namespace, player, key);
+    }
+
     /** Legacy entry points reject ownerless writes rather than bypassing namespace ownership. */
     @Deprecated
     default void project(

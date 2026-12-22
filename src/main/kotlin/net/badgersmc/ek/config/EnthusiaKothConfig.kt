@@ -10,6 +10,7 @@ data class EnthusiaKothConfig(
     val timezone: ZoneId = ZoneId.of("America/New_York"),
     val manualStart: ManualStartConfig = ManualStartConfig(),
     val schedule: ScheduleConfig = ScheduleConfig(),
+    val crownMonthly: CrownMonthlyConfig? = null,
     val flares: FlareConfig = FlareConfig(),
     val progressBar: ProgressBarConfig = ProgressBarConfig(),
     val reminders: ReminderConfig = ReminderConfig(),

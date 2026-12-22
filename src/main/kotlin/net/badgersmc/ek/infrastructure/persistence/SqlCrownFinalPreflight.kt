@@ -19,7 +19,7 @@ class SqlCrownFinalPreflight(private val source: DataSource, private val custody
             CrownEventPurpose.FIRST_CROWN_FINAL -> true
             CrownEventPurpose.RECOVERY_CROWN_FINAL -> rules.recoveryRequiresQuest
                 ?: return CrownFinalPreflightResult.RECOVERY_POLICY_UNSET
-            CrownEventPurpose.ORDINARY, CrownEventPurpose.HOLDER_CHALLENGE -> return CrownFinalPreflightResult.UNAVAILABLE
+            CrownEventPurpose.ORDINARY, CrownEventPurpose.HOLDER_CHALLENGE, CrownEventPurpose.MONTHLY_CROWN -> return CrownFinalPreflightResult.UNAVAILABLE
         }
         val totals = final.questTotals
         if (requiresQuest && (totals.wins < rules.wins || totals.scoringSeconds < rules.scoringSeconds ||

@@ -20,6 +20,7 @@ internal class KothRewardTree(
     private val honors: KothHonors,
     history: Boolean,
     contributorPercent: Double = 10.0,
+    private val crownWearers: Set<UUID>? = null,
 ) {
     private val rules = if (policy.enabled && !policy.cosmeticTrack) policy.releaseChallenges else emptyList()
     private val active = policy.enabled && policy.cosmeticTrack
@@ -44,6 +45,11 @@ internal class KothRewardTree(
             "Be the first to win", "a ranked solo KOTH.")
         if (showPioneer) honor(PIONEER, "Blitz Pioneer", Material.CLOCK,
             "Win the first full", "ranked Blitz series.", "Guild credit requires", "scoring in a round", "your guild wins.", "Share: ${contributorPercent.toString().removeSuffix(".0")}% minimum.")
+
+        if (crownWearers != null) {
+            add(Node(CROWN, null, "Crown of Sorrow", listOf("Win the monthly Crown KOTH", "or take the Crown from", "whoever is wearing it.", "Only one exists."),
+                Material.NETHERITE_HELMET, "CHALLENGE", column, 0f))
+        }
 
         var y = if (isEmpty()) 0f else ROW_STEP
         tiers.forEachIndexed { index, bundle ->
@@ -72,6 +78,7 @@ internal class KothRewardTree(
         if (showStandard) put(STANDARD, complete(player in honors.firstStandard.orEmpty()))
         if (showVictor) put(VICTOR, complete(player == honors.firstVictor))
         if (showPioneer) put(PIONEER, complete(player in honors.blitzPioneer.orEmpty()))
+        if (crownWearers != null) put(CROWN, complete(player in crownWearers))
         for ((rule) in tiers) {
             val id = rule.id
             val receipt = receipts[id]
@@ -109,13 +116,15 @@ internal class KothRewardTree(
         else -> "${seconds}s"
     }
 
-    private companion object {
-        const val ROW_STEP = 1.5f
-        const val STANDARD = "honors/first_standard"
-        const val VICTOR = "honors/first_victor"
-        const val PIONEER = "honors/blitz_pioneer"
+    companion object {
+        /** The advancement renderer gives exactly this key The Last Watch's sound. */
+        const val CROWN = "sovereign_crown"
+        private const val ROW_STEP = 1.5f
+        private const val STANDARD = "honors/first_standard"
+        private const val VICTOR = "honors/first_victor"
+        private const val PIONEER = "honors/blitz_pioneer"
 
-        val helmets = mapOf("first_ascent" to Material.IRON_HELMET, "contender" to Material.GOLDEN_HELMET,
+        private val helmets = mapOf("first_ascent" to Material.IRON_HELMET, "contender" to Material.GOLDEN_HELMET,
             "veteran" to Material.NETHERITE_HELMET)
     }
 }

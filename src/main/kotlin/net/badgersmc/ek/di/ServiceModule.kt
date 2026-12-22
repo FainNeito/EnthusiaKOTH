@@ -62,7 +62,10 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     private val clock: Clock = Clock.systemUTC()
     private val progressionSettings = net.badgersmc.ek.infrastructure.bukkit.ProgressionSettings(plugin)
     private val notificationPreferences = net.badgersmc.ek.infrastructure.bukkit.PlayerNotificationPreferences(org.bukkit.NamespacedKey(plugin, "notifications-disabled"))
-    @Volatile private var _config: EnthusiaKothConfig = configLoader.load()
+    /** Decided once at startup, so a reload can never schedule the Crown event without the code that settles it. */
+    private val crownMonthlyWired = CrownRelease.requested(false, false, plugin.config.getBoolean("crown-monthly.enabled"))
+    private fun readConfig(): EnthusiaKothConfig = configLoader.load().let { if (crownMonthlyWired) it else it.copy(crownMonthly = null) }
+    @Volatile private var _config: EnthusiaKothConfig = readConfig()
     @Volatile private var _arenas: Map<String, KothArena> = configLoader.loadArenas()
 
     fun config(): EnthusiaKothConfig = _config
@@ -131,10 +134,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     fun reload(announceEnded: Boolean = false) {
         scheduleService.flush()
         kothService.shutdown(CancellationReason.RELOAD, announce = announceEnded)
+        crownArrival.shutdown()
         scheduleService.reload()
         restrictionService.clear()
         configLoader.reload()
-        _config = configLoader.load()
+        _config = readConfig()
         _arenas = configLoader.loadArenas()
         preparePioneer(statsRepository)
         progressionSettings.reload()
@@ -178,6 +182,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     private val crownEnabled = CrownRelease.requested(
         quest = plugin.config.getBoolean("crown-quest.enabled"),
         recovery = plugin.config.getBoolean("crown-recovery.enabled"),
+        monthly = crownMonthlyWired,
     )
     private val operationalState = FileOperationalStateStore(
         crownEvidence = crownEnabled,
@@ -277,12 +282,24 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         val crownEvents = net.badgersmc.ek.infrastructure.persistence.SqlCrownEventStore(dataSource).also { it.init() }
         val crownCredits = net.badgersmc.ek.infrastructure.persistence.SqlCrownQuestCredits(dataSource).also { it.init() }
         val crownRecovery = net.badgersmc.ek.infrastructure.bukkit.CrownRecoveryRuntime(plugin,dataSource,crownEvents)
+        val monthly = if (!crownMonthlyWired) null else net.badgersmc.ek.infrastructure.bukkit.CrownMonthlyRuntime(
+            plugin, dataSource, crownEvents, ::config, progressionSettings::policy, ::arenas, { kothService.allEvents() },
+            inArena = { arena, location -> arena.worldGuardRegion?.let { worldGuardRegionService.contains(arena.zone.worldName, it, location) }
+                ?: (arena.protectedRegion?.contains(location) == true || arena.zone.contains(location)) },
+            messages = object : net.badgersmc.ek.infrastructure.bukkit.CrownMonthlyMessages {
+                override fun tell(player: org.bukkit.entity.Player, key: String, vararg values: Pair<String, String>) =
+                    player.sendMessage(crownMessage(key, values.toList()))
+                override fun broadcast(key: String, vararg values: Pair<String, String>) = broadcastCrown(key, values.toList())
+            },
+            now = clock::instant,
+        )
         val matchCompletion: net.badgersmc.ek.application.MatchProgressionSink = object : net.badgersmc.ek.application.MatchProgressionSink {
             override fun complete(match: net.badgersmc.ek.application.VerifiedMatch) = complete(match, progressionSettings.policy())
 
             override fun complete(match: net.badgersmc.ek.application.VerifiedMatch, frozenPolicy: net.badgersmc.ek.application.ProgressionPolicy) {
                 progressionStore.complete(match, frozenPolicy)
                 crownRecovery.complete(match.eventId)
+                monthly?.complete(match.eventId)
                 val settings = plugin.config.getConfigurationSection("crown-quest") ?: return
                 if (!settings.getBoolean("enabled")) return
                 val revision = settings.getString("revision") ?: return
@@ -353,7 +370,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         progressionSink = crown?.matchCompletion ?: progressionStore,
         bindScheduledMatch = crown?.let { module ->
             { queued, match ->
-                queued.occurrenceId?.let { id -> module.crownRecovery.canStart(id) && module.crownEvents.bindScheduledMatch(id, queued.arenaId,
+                queued.occurrenceId?.let { id -> module.crownRecovery.canStart(id) && module.monthly?.prepare(queued) != false && module.crownEvents.bindScheduledMatch(id, queued.arenaId,
                     queued.scheduledAt, queued.teamMode == net.badgersmc.ek.domain.TeamMode.SOLO, match) } ?: true
             }
         },
@@ -367,6 +384,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
             }
         },
         progressionPolicy = progressionSettings::policy,
+        mayScore = { event, player -> crown?.monthly?.mayScore(event, player) ?: true },
         rewardedStartIssues = ::rewardedStartIssues,
         arenaIdentity = ::progressionArenaIdentity,
         economy = vaultEconomy,
@@ -406,8 +424,9 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         captureAudience = ::captureAudience,
         scheduleSound = { delay, task -> plugin.server.scheduler.runTaskLater(plugin, Runnable { task() }, delay) },
         blitzRoundStarted = { round, event -> announceBlitzRound(round, event) },
-        arenaWarmup = { arena -> arenaBuildService.warmupSeconds(arena.id) },
-        liveEffects = { event, audience -> net.badgersmc.ek.infrastructure.bukkit.KothOpening.play(plugin, langService, config().display, event, audience) },
+        arenaWarmup = { arena -> maxOf(arenaBuildService.warmupSeconds(arena.id), crownArrival.buildSeconds(arena.id)?.plus(1) ?: 0) },
+        liveEffects = { event, audience -> net.badgersmc.ek.infrastructure.bukkit.KothOpening.play(plugin, langService, config().display, event, audience,
+            sorrow = crownArrival.isFor(event.arena.id)); if (!event.isPrivateTest) crownArrival.live(event.arena.id) },
     )
 
     /** Names the round and, unless it is the last, where and when the chain moves next. */
@@ -582,12 +601,21 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     }
     private val advancementProjection = net.badgersmc.ek.infrastructure.bukkit.KothAdvancementProjection(
         plugin, progressionSettings, progressionStore, statsRepository, ::config,
+        crownWearers = { crown?.monthly?.wearers },
     ).also {
         plugin.server.scheduler.runTaskTimer(plugin,Runnable { runCatching { it.tick() }.onFailure { error ->
             plugin.logger.warning("KOTH advancement projection unavailable: ${error.message}") } },40L,200L)
     }
 
+    init {
+        crown?.monthly?.let { monthly ->
+            val ceremony = net.badgersmc.ek.infrastructure.bukkit.CrownCeremony(plugin, advancementProjection::crownEarned)
+            monthly.crowned = ceremony::play
+        }
+    }
+
     val kothCommand = KothCommand(
+        crownMonthly = crown?.monthly,
         acceptCrownSacrifice = { id, revision, player -> crown?.crownEvents?.acceptHelmetSacrifice(id, revision, player) == true },
         acceptCrownBinding = { id, revision, player -> crown?.crownEvents?.acceptRecoveryBinding(id, revision, player) == true },
         openCrownFinals = crown?.let { module ->
@@ -724,6 +752,10 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         guildBanner = { lumaGuildsAdapter.guildBanner(it) },
         buildBanners = { arenaId -> arenaBuildService.bannerPositions(arenaId) },
     ).also { plugin.server.pluginManager.registerEvents(it, plugin) }
+    private val crownArrival = net.badgersmc.ek.infrastructure.bukkit.CrownArrival(plugin, { arenas() },
+        net.badgersmc.ek.infrastructure.bukkit.CrownNight(plugin, worldGuardRegionService::exists, worldGuardRegionService::contains)
+            .also { plugin.server.pluginManager.registerEvents(it, plugin) })
+        .also { plugin.server.pluginManager.registerEvents(it, plugin) }
     val arenaBuildService: net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService = net.badgersmc.ek.infrastructure.bukkit.ArenaBuildService(
         plugin = plugin,
         store = net.badgersmc.ek.application.ArenaBuildStore(File(plugin.dataFolder, "arena-builds")),
@@ -734,6 +766,8 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
         },
         arenaBusy = { id -> kothService.eventForArena(id) != null || kothService.queuedEvents().any { it.arenaId == id } },
         decorate = { arenaId, block -> championBannerService.decorate(arenaId, block) },
+        ownBuildSeconds = { crownArrival.buildSeconds(it) },
+        previewing = { arenaId, seconds -> crownArrival.preview(arenaId, seconds) },
     ).also {
         it.recover()
         plugin.server.pluginManager.registerEvents(it, plugin)
@@ -839,6 +873,12 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
 
     /** Crown announcements show the arena's styled name, and their accept command can be clicked to type it. */
     private fun broadcastCrown(key: String, values: List<Pair<String, String>>) {
+        val message = crownMessage(key, values)
+        Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
+        Bukkit.getConsoleSender().sendMessage(message)
+    }
+
+    private fun crownMessage(key: String, values: List<Pair<String, String>>): net.kyori.adventure.text.Component {
         val rendered = values.map { (name, value) ->
             name to when (name) {
                 "arena" -> (arenas()[value]?.name ?: value).arenaComponent()
@@ -848,8 +888,7 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
                 else -> value
             }
         }
-        val message = langService.arenaMsg(key, *rendered.toTypedArray())
-        Bukkit.getOnlinePlayers().filter(notificationPreferences::enabled).forEach { it.sendMessage(message) }
+        return langService.arenaMsg(key, *rendered.toTypedArray())
     }
 
     private fun registerCommand(cmd: KothCommand) {
@@ -867,9 +906,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
     }
 
     fun shutdown() {
+        crownArrival.shutdown()
         arenaBuildService.shutdown()
         hologramService.shutdown()
         crown?.crownRecovery?.close()
+        crown?.monthly?.close()
         arenaSetupController.shutdown()
         staffSettingsController.shutdown()
         scheduleService.flush()

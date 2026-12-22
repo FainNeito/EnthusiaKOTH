@@ -42,6 +42,10 @@ class ArenaBuildService(
     private val arenaBusy: (String) -> Boolean,
     /** Called for each banner the build places, so it can take on the arena's champion colours. */
     private val decorate: (String, org.bukkit.block.Block) -> Unit = { _, _ -> },
+    /** Seconds [arena] takes to rise when it has its own pace; null uses the shared setting. */
+    private val ownBuildSeconds: (String) -> Int? = { null },
+    /** Called when staff preview an arena, with how many seconds it takes to rise. */
+    private val previewing: (String, Int) -> Unit = { _, _ -> },
 ) : Listener {
     /** Arenas currently built or building, with how far the build got. */
     private class Active(val build: ArenaBuild, val order: List<BuildBlock>) {
@@ -50,6 +54,7 @@ class ArenaBuildService(
     }
 
     private val active = mutableMapOf<String, Active>()
+    private fun buildSeconds(arenaId: String) = ownBuildSeconds(arenaId) ?: settings().buildSeconds
     private val tearingDown = mutableMapOf<String, Pair<ArenaBuild, BukkitTask>>()
     /** Arenas standing a little longer after a win, so the victors see their banners go up. */
     private val holding = mutableMapOf<String, BukkitTask>()
@@ -127,7 +132,7 @@ class ArenaBuildService(
         store.startJournal(build)
         val state = Active(build, ArenaBuild.buildOrder(build.blocks, centerX, centerZ))
         active[arenaId] = state
-        val batches = ArenaBuild.batches(state.order.size, cfg.buildSeconds * 20)
+        val batches = ArenaBuild.batches(state.order.size, buildSeconds(arenaId) * 20)
         var tick = 0
         state.task = plugin.server.scheduler.runTaskTimer(plugin, Runnable {
             if (tick >= batches.size) { state.task?.cancel(); state.task = null; return@Runnable }
@@ -200,7 +205,7 @@ class ArenaBuildService(
         val cfg = settings()
         if (!cfg.enabled || arenaId in pending || arenaId in active || arenaId in editing) return 0
         val build = store.loadBuild(arenaId)?.takeIf { it.blocks.isNotEmpty() } ?: return 0
-        return if (Bukkit.getWorld(build.world) != null) cfg.buildSeconds + 1 else 0
+        return if (Bukkit.getWorld(build.world) != null) buildSeconds(arenaId) + 1 else 0
     }
 
     /** Where the recorded build places banners, or null when the arena has no build. */
@@ -273,8 +278,9 @@ class ArenaBuildService(
         if (!store.hasBuild(arenaId)) return Result.NO_BUILD to 0
         val placed = build(arenaId, layout)
         if (placed == 0) return Result.NO_BUILD to 0
+        previewing(arenaId, buildSeconds(arenaId))
         plugin.server.scheduler.runTaskLater(plugin, Runnable { if (!arenaBusy(arenaId)) teardown(arenaId) },
-            (settings().buildSeconds + settings().previewSeconds) * 20L)
+            (buildSeconds(arenaId) + settings().previewSeconds) * 20L)
         return Result.DONE to placed
     }
 

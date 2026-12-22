@@ -23,6 +23,7 @@ import net.badgersmc.ek.domain.LockState
 import net.badgersmc.ek.domain.PrivateJoinResult
 import net.badgersmc.ek.domain.PrivateTestAccess
 import net.badgersmc.ek.application.BlitzRound
+import net.badgersmc.ek.application.CrownMonthly
 import net.badgersmc.ek.domain.TeamMode
 import net.badgersmc.ek.infrastructure.lumaguilds.LumaGuildsAdapter
 import net.badgersmc.ek.infrastructure.persistence.SqlStatsRepository
@@ -65,6 +66,11 @@ class KothStartConfirmHolder(val arenaId: String, val teamMode: TeamMode) : Inve
     companion object { const val START_SLOT = 11; const val BACK_SLOT = 15 }
 }
 
+interface CrownMonthlyCommands {
+    fun accept(player: Player)
+    fun status(send: (String) -> Unit)
+}
+
 class KothCommand(
     private val plugin: org.bukkit.plugin.java.JavaPlugin,
     private val cfgLoader: () -> EnthusiaKothConfig,
@@ -90,6 +96,8 @@ class KothCommand(
     private val acceptCrownBinding: (String, String, UUID) -> Boolean = { _, _, _ -> false },
     /** Crown finals still open for acceptance, as occurrence ID to policy revision, for "binding" or "helmet-loss". */
     private val openCrownFinals: ((String) -> Map<String, String>)? = null,
+    /** The monthly Crown KOTH: agree to its terms, or see its state as staff. Null when it is not in this build. */
+    private val crownMonthly: CrownMonthlyCommands? = null,
     private val holograms: () -> net.badgersmc.ek.infrastructure.display.KothHologramService? = { null },
     private val arenaBuild: () -> ArenaBuildService? = { null },
 ) : CommandExecutor, TabCompleter {
@@ -100,7 +108,8 @@ class KothCommand(
         if (!args.getOrNull(0).equals("crown", true) || args.size < 2 || sender !is Player || !sender.hasPermission("enthusiakoth.command")) return null
         val kind = when (args[1].lowercase()) { "accept-binding" -> "binding"; "accept-helmet-loss" -> "helmet-loss"; else -> null }
         val options = when (args.size) {
-            2 -> listOf("accept-binding", "accept-helmet-loss")
+            2 -> if (crownMonthly == null) listOf("accept-binding", "accept-helmet-loss")
+                else listOf("accept") + if (sender.hasPermission("enthusiakoth.admin")) listOf("status") else emptyList()
             3 -> kind?.let { openCrownFinals(it).keys.sorted() }.orEmpty()
             4 -> kind?.let { openCrownFinals(it)[args[2]] }?.let(::listOf).orEmpty()
             else -> emptyList()
@@ -317,8 +326,16 @@ class KothCommand(
         when (args[0].lowercase()) {
             "crown" -> {
                 if (openCrownFinals == null) sendHelp(sender)
+                else if (crownMonthly != null && args.getOrNull(1).equals("status", true)) {
+                    if (!sender.hasPermission("enthusiakoth.admin")) sender.sendMessage(lang.msg("command.error.no_permission"))
+                    else crownMonthly.status { line -> sender.sendMessage(MenuStyle.hint(line)) }
+                }
                 else if (sender !is Player) sender.sendMessage(lang.msg("command.error.not_a_player"))
                 else if (!sender.hasPermission("enthusiakoth.command")) sender.sendMessage(lang.msg("command.error.no_permission"))
+                else if (crownMonthly != null) {
+                    if (args.getOrNull(1).equals("accept", true)) crownMonthly.accept(sender)
+                    else sender.sendMessage(lang.msg("crown.monthly-usage"))
+                }
                 else if (args.size==4 && args[1]=="accept-binding") {
                     sender.sendMessage(lang.msg(if(acceptCrownBinding(args[2],args[3],sender.uniqueId)) "crown.binding-accepted" else "crown.binding-refused"))
                 } else if (args.size != 4 || args[1] != "accept-helmet-loss") {
@@ -615,6 +632,10 @@ class KothCommand(
             }.joinToString(" ")
             sender.sendMessage(MenuStyle.hint("Next automatic KOTH in $countdown"))
             sender.sendMessage(MenuStyle.text(date))
+        }
+        CrownMonthly.next(cfg, at)?.takeIf { !paused }?.let { crown ->
+            val start = crown.instant.atZone(zone).format(DateTimeFormatter.ofPattern("EEE, MMM d 'at' h:mm a z", Locale.ENGLISH))
+            sender.sendMessage(lang.arenaMsg("crown.monthly-schedule", "arena" to (arenas()[crown.arenaId]?.name ?: crown.arenaId).arenaComponent(), "when" to start))
         }
         // Retain the administrative schedule IDs for Crown auditing, including elapsed slots.
         val today = now.toLocalDate()

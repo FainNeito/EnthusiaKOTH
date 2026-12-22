@@ -7,5 +7,5 @@ package net.badgersmc.ek.di
 internal object CrownRelease {
     private const val APPROVED = false
 
-    fun requested(quest: Boolean, recovery: Boolean): Boolean = APPROVED && (quest || recovery)
+    fun requested(quest: Boolean, recovery: Boolean, monthly: Boolean = false): Boolean = APPROVED && (quest || recovery || monthly)
 }

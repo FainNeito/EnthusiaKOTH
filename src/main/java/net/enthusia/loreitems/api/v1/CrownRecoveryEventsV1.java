@@ -12,4 +12,8 @@ public interface CrownRecoveryEventsV1 {
     /** Binds one completed match and recipient to the same held original; never mints an item. */
     CompletionStage<Result> deliver(UUID recoveryOperation, UUID instance, UUID formerHolder,
             long generation, UUID completedMatch, UUID winner);
+    /** True when that match has no uncollected grant left; false once handing it over has begun. Added after the first V1 release. */
+    default CompletionStage<Boolean> withdraw(UUID recoveryOperation, UUID completedMatch, UUID winner) {
+        return java.util.concurrent.CompletableFuture.completedFuture(false);
+    }
 }

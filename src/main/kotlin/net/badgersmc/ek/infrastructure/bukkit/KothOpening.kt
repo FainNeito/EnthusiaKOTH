@@ -25,7 +25,10 @@ object KothOpening {
     private val GOLD = Particle.DustOptions(Color.fromRGB(255, 207, 31), 1.6f)
     private val CRIMSON = Particle.DustOptions(Color.fromRGB(192, 38, 29), 1.4f)
 
-    fun play(plugin: JavaPlugin, lang: LangService, display: DisplayConfig, event: KothEvent, audience: List<Player>) {
+    private val VIOLET = Particle.DustOptions(Color.fromRGB(150, 70, 235), 1.7f)
+    private val TEAR = Particle.DustOptions(Color.fromRGB(170, 215, 255), 1.4f)
+
+    fun play(plugin: JavaPlugin, lang: LangService, display: DisplayConfig, event: KothEvent, audience: List<Player>, sorrow: Boolean = false) {
         if (audience.isEmpty()) return
         val name = event.arena.name.arenaComponent()
         if (display.startTitle) {
@@ -44,15 +47,21 @@ object KothOpening {
         val viewers = audience.filter { it.isOnline && it.world.uid == world.uid }
         // A sinister call: a dying drone underneath, a deep bellow, then a second, higher bellow answering it.
         // Each sound plays at the player's own position so everyone hears it, wherever they stand.
-        KothSoundPlayer.play(plugin, audience, net.badgersmc.ek.application.KothSounds.OPENING)
+        val sounds = net.badgersmc.ek.application.KothSounds
+        KothSoundPlayer.play(plugin, audience, if (sorrow) sounds.SORROW_OPENING else sounds.OPENING)
+        burst(plugin, point, viewers, sorrow)
+    }
+
+    /** The light on the point: gold and crimson for most KOTHs, violet and tear-blue where the Crown is fought over. */
+    fun burst(plugin: JavaPlugin, point: Location, viewers: List<Player>, sorrow: Boolean) {
         viewers.forEach { player ->
             // The flash takes a colour on newer clients and nothing on older ones.
             val flashAt = point.clone().add(0.0, 1.0, 0.0)
             runCatching { player.spawnParticle(Particle.FLASH, flashAt, 1, 0.0, 0.0, 0.0, 0.0, Color.WHITE) }
                 .recoverCatching { player.spawnParticle(Particle.FLASH, flashAt, 1) }
-            player.spawnParticle(Particle.TOTEM_OF_UNDYING, point.clone().add(0.0, 1.0, 0.0), 80, 0.6, 1.2, 0.6, 0.45)
+            player.spawnParticle(if (sorrow) Particle.REVERSE_PORTAL else Particle.TOTEM_OF_UNDYING, point.clone().add(0.0, 1.0, 0.0), 80, 0.6, 1.2, 0.6, 0.45)
             for (y in 0 until 24) {
-                player.spawnParticle(Particle.END_ROD, point.clone().add(0.0, 0.5 + y * 0.5, 0.0), 1, 0.05, 0.1, 0.05, 0.0)
+                player.spawnParticle(if (sorrow) Particle.SOUL_FIRE_FLAME else Particle.END_ROD, point.clone().add(0.0, 0.5 + y * 0.5, 0.0), 1, 0.05, 0.1, 0.05, 0.0)
             }
         }
         // Rings of gold and crimson spread out across the point.
@@ -64,7 +73,7 @@ object KothOpening {
                     for (i in 0 until steps) {
                         val angle = 2 * Math.PI * i / steps
                         val at = point.clone().add(cos(angle) * radius, 0.2, sin(angle) * radius)
-                        player.spawnParticle(Particle.DUST, at, 1, 0.0, 0.0, 0.0, 0.0, if (wave % 2 == 0) GOLD else CRIMSON)
+                        player.spawnParticle(Particle.DUST, at, 1, 0.0, 0.0, 0.0, 0.0, if (wave % 2 == 0) (if (sorrow) VIOLET else GOLD) else if (sorrow) TEAR else CRIMSON)
                     }
                 }
             }, 2L + wave * 3L)
