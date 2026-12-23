@@ -1,6 +1,8 @@
 package net.badgersmc.ek.infrastructure.display
 
 import net.badgersmc.ek.application.BlitzRound
+import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.TextColor
 import net.badgersmc.ek.application.ScheduledOccurrence
 import net.badgersmc.ek.infrastructure.bukkit.MenuStyle
 import net.kyori.adventure.text.Component
@@ -34,12 +36,15 @@ class HologramRenderer(
     private val top: (prefix: String, count: Int) -> List<Pair<String, Int>>,
     private val placeholder: (String) -> String,
     private val custom: (String) -> Component,
+    private val schedulePaused: () -> Boolean = { false },
+    private val blitzLabel: (BlitzRound) -> String? = { null },
 ) {
     private val time = DateTimeFormatter.ofPattern("HH:mm")
 
     fun render(spec: HologramSpec): List<Component> = when (spec.type) {
         HologramType.ARENA -> arena(spec.arena.orEmpty())
         HologramType.SCHEDULE -> schedule()
+        HologramType.SCHEDULE_BOARD -> scheduleBoard()
         HologramType.BLITZ -> blitz()
         HologramType.TOP_PLAYERS -> leaderboard("Top KOTH Players", "solo")
         HologramType.TOP_GUILDS -> leaderboard("Top KOTH Guilds", "guild")
@@ -65,6 +70,57 @@ class HologramRenderer(
             lines += if (next == null) muted("Not scheduled") else MenuStyle.line("Next start", when_(next))
         }
         return lines
+    }
+
+    private val boardTime = DateTimeFormatter.ofPattern("h:mm a z", Locale.US)
+    private val boardDay = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
+
+    private fun scheduleBoard(): List<Component> = buildList {
+        val now = clock.instant()
+        val paused = schedulePaused()
+        // A 15-second cached preview can still contain the slot that just started.
+        val next = if (paused) null else upcoming(8).firstOrNull { it.instant > now }
+        add(title("⚔ KOTH SCHEDULE ⚔"))
+        add(title("NEXT EVENT"))
+        if (next == null) {
+            add(muted(if (paused) "Schedule paused" else "No upcoming event"))
+            repeat(3) { add(Component.empty()) }
+        } else {
+            val id = next.arenaId
+            val name = if (id.equals("koth2", true)) Component.text("Winterfell") else arenaName(id)
+            add(name.colorIfAbsent(MenuStyle.CREAM).decorate(TextDecoration.BOLD))
+            val blitz = BlitzRound.parse(next.id)
+            val kind = when {
+                blitz != null -> "Blitz"
+                next.id.startsWith("crown-monthly:") -> "Crown"
+                else -> arenaFamily(id)?.replaceFirstChar { it.titlecase(Locale.ROOT) } ?: "KOTH"
+            }
+            val mode = blitz?.let(blitzLabel) ?: next.teamMode.name.lowercase(Locale.ROOT).replaceFirstChar(Char::uppercase)
+            add(Component.text(kind, NamedTextColor.LIGHT_PURPLE).append(Component.text(" • ", MenuStyle.CREAM))
+                .append(Component.text(mode, NamedTextColor.AQUA)))
+            val local = next.instant.atZone(zone())
+            val today = now.atZone(local.zone).toLocalDate()
+            val day = when (local.toLocalDate()) {
+                today -> "Today"
+                today.plusDays(1) -> "Tomorrow"
+                else -> local.format(boardDay)
+            }
+            add(Component.text("$day at ${local.format(boardTime)}", NamedTextColor.WHITE))
+            add(Component.text("Starts in ${duration(next.instant.countdownSeconds(now))}", NamedTextColor.GREEN))
+        }
+        add(Component.empty())
+        add(title("TOP GUILD WINS"))
+        val medals = listOf(MenuStyle.GOLD, TextColor.color(0xD8D8D8), TextColor.color(0xDE893E))
+        val wins = top("guild", 3)
+        repeat(3) { i ->
+            val row = wins.getOrNull(i)
+            if (row != null) {
+                add(Component.text("#${i + 1}", medals[i]).append(Component.text("  ${row.first}  ", MenuStyle.CREAM))
+                    .append(Component.text(row.second.toString(), MenuStyle.GOLD)))
+            } else add(if (i == 0) muted("No guild wins yet") else Component.empty())
+        }
+        add(Component.empty())
+        add(Component.text("/ekoth schedule", NamedTextColor.GRAY))
     }
 
     internal fun schedule(): List<Component> {

@@ -27,15 +27,38 @@ class HologramRendererTest {
     private val rounds = listOf(round(1, "capture", "2026-11-14T18:00:00Z"), round(2, "moving", "2026-11-14T18:06:00Z"), round(3, "capture", "2026-11-14T18:12:00Z"))
 
     private fun renderer(live: LiveArena? = null, top: List<Pair<String, Int>> = emptyList(), liveArena: String = "capture",
-        liveOccurrence: String? = null) = HologramRenderer(
-        clock = Clock.fixed(now, ZoneOffset.UTC), zone = { ZoneId.of("UTC") }, arenaIds = { listOf("capture", "moving") },
+        liveOccurrence: String? = null, events: List<ScheduledOccurrence> = rounds.drop(2),
+        paused: Boolean = false, rule: String? = null, boardZone: String = "UTC") = HologramRenderer(
+        clock = Clock.fixed(now, ZoneOffset.UTC), zone = { ZoneId.of(boardZone) }, arenaIds = { listOf("capture", "moving") },
         arenaName = { Component.text(it.replaceFirstChar(Char::uppercase)) }, arenaFamily = { if (it == "moving") "moving" else "capture" },
         live = { if (it == liveArena) live else null }, nextStart = { if (it == "capture") Instant.parse("2026-11-14T18:12:00Z") else null },
-        upcoming = { rounds.drop(2) }, nextBlitz = { rounds }, blitzRoundSeconds = { 300 }, occurrenceLive = { it == liveOccurrence }, top = { _, _ -> top },
+        schedulePaused = { paused }, blitzLabel = { rule },
+        upcoming = { events }, nextBlitz = { rounds }, blitzRoundSeconds = { 300 }, occurrenceLive = { it == liveOccurrence }, top = { _, _ -> top },
         placeholder = { if (it == "current_koth") "capture" else "" }, custom = { Component.text(it) })
 
     private fun text(type: HologramType, renderer: HologramRenderer = renderer(), arena: String? = null) =
         renderer.render(HologramSpec("h", type, "world", 0.0, 0.0, 0.0, arena)).map(plain::serialize)
+
+    @Test fun `spawn board skips stale slots and shows Winterfell and only three guild wins`() {
+        val slot = ScheduledOccurrence("weekly", "koth2", now.plusSeconds(5040), net.badgersmc.ek.domain.TeamMode.GUILD)
+        val board = requireNotNull(HologramType.parse("schedule-board"))
+        val rows = text(board, renderer(events = listOf(slot.copy(instant = now), slot),
+            top = listOf("Vibe" to 12, "WOT" to 9, "Asgard" to 7, "Fourth" to 6)))
+        assertEquals(listOf("⚔ KOTH SCHEDULE ⚔", "NEXT EVENT", "Winterfell", "Capture • Guild",
+            "Today at 7:31 PM UTC", "Starts in 1h 24m", "", "TOP GUILD WINS",
+            "#1  Vibe  12", "#2  WOT  9", "#3  Asgard  7", "", "/ekoth schedule"), rows)
+    }
+
+    @Test fun `spawn board distinguishes blitz and idle slots`() {
+        val board = requireNotNull(HologramType.parse("schedule-board"))
+        assertEquals("Blitz • Solo", text(board)[3])
+        val blitz = text(board, renderer(rule = "Solo Hold", boardZone = "America/New_York"))
+        assertEquals("Blitz • Solo Hold", blitz[3])
+        assertEquals("Today at 1:12 PM EST", blitz[4])
+        assertEquals("Schedule paused", text(board, renderer(paused = true))[2])
+        val idle = text(board, renderer(events = emptyList()))
+        assertTrue("No upcoming event" in idle && "No guild wins yet" in idle)
+    }
 
     @Test fun `arena hologram shows the next start when idle and the holder and progress when live`() {
         val idle = text(HologramType.ARENA, arena = "capture")
