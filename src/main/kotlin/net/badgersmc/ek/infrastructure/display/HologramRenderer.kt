@@ -16,6 +16,11 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
+// Stored names can contain old guild chat styles. Never interpret them as interactive components.
+private val scoreStyle = Regex("(?i)<[^<>]+>|[&§]#[0-9a-f]{6}|[&§][0-9a-fk-orx]")
+private fun scoreName(raw: String) = raw.replace(scoreStyle, "").replace('\n', ' ').replace('\r', ' ')
+    .trim().ifBlank { "Unknown" }
+
 /** A live KOTH as a hologram shows it. A null capture percent means the arena scores by time rather than a capture. */
 data class LiveArena(val capper: String?, val endsAt: Instant, val capturePercent: Double?)
 
@@ -115,7 +120,7 @@ class HologramRenderer(
         repeat(3) { i ->
             val row = wins.getOrNull(i)
             if (row != null) {
-                add(Component.text("#${i + 1}", medals[i]).append(Component.text("  ${row.first}  ", MenuStyle.CREAM))
+                add(Component.text("#${i + 1}", medals[i]).append(Component.text("  ${scoreName(row.first)}  ", MenuStyle.CREAM))
                     .append(Component.text(row.second.toString(), MenuStyle.GOLD)))
             } else add(if (i == 0) muted("No guild wins yet") else Component.empty())
         }
@@ -153,7 +158,7 @@ class HologramRenderer(
         val entries = top(prefix, 5)
         if (entries.isEmpty()) return listOf(title(heading), muted("No wins yet"))
         return listOf(title(heading)) + entries.mapIndexed { index, (name, wins) ->
-            Component.text("${index + 1}. ", MenuStyle.MUTED).append(Component.text(name, MenuStyle.CREAM))
+            Component.text("${index + 1}. ", MenuStyle.MUTED).append(Component.text(scoreName(name), MenuStyle.CREAM))
                 .append(Component.text("  $wins ${if (wins == 1) "win" else "wins"}", MenuStyle.GOLD))
         }
     }
