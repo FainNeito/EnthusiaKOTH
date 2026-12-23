@@ -730,6 +730,8 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
             net.badgersmc.ek.infrastructure.display.LiveArena(kothService.capperName(event), event.effectiveEndsAt, percent)
         },
         nextStart = { id -> hologramNextStart.get(id) { scheduleService.nextStartFor(id)?.instant } },
+        schedulePaused = { !config().locks.state.allows(net.badgersmc.ek.domain.EventKind.SCHEDULED) },
+        blitzLabel = { round -> round.rule(config().schedule.weekly)?.label },
         upcoming = { count -> hologramUpcoming.get(count) { scheduleService.previewUpcoming(config(), arenas(), count) } },
         nextBlitz = { hologramBlitz.get(Unit) { scheduleService.nextBlitz() } },
         blitzRoundSeconds = { config().schedule.blitz.roundSeconds },

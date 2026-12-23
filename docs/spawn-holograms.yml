@@ -1,0 +1,8 @@
+holograms:
+  winterfell-schedule:
+    type: schedule-board
+    world: world
+    x: 5.7724609375
+    y: 97.2
+    z: 6.98779296875
+    yaw: 48.8

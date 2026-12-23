@@ -16,7 +16,7 @@ import java.util.Locale
 
 /** What a hologram shows. Arena holograms need an arena ID; custom ones read their lines from holograms.yml. */
 enum class HologramType(val needsArena: Boolean = false) {
-    ARENA(needsArena = true), SCHEDULE, BLITZ, TOP_PLAYERS, TOP_GUILDS, PLACEHOLDERS, CUSTOM;
+    ARENA(needsArena = true), SCHEDULE, SCHEDULE_BOARD, BLITZ, TOP_PLAYERS, TOP_GUILDS, PLACEHOLDERS, CUSTOM;
 
     val id: String get() = name.lowercase(Locale.ROOT).replace('_', '-')
 
@@ -37,6 +37,7 @@ data class HologramSpec(
     val z: Double,
     val arena: String? = null,
     val lines: List<String> = emptyList(),
+    val yaw: Float? = null,
 )
 
 /**
@@ -127,11 +128,18 @@ class KothHologramService(
             val existing = displays[spec.name]?.takeIf { it.isValid }
             val display = existing ?: world.spawn(Location(world, spec.x, spec.y, spec.z), TextDisplay::class.java) {
                 it.isPersistent = false
-                it.billboard = Display.Billboard.CENTER
+                it.billboard = if (spec.yaw == null) Display.Billboard.CENTER else Display.Billboard.FIXED
+                spec.yaw?.let { yaw -> it.setRotation(yaw, 0f) }
                 it.alignment = TextDisplay.TextAlignment.CENTER
                 it.isShadowed = true
                 it.lineWidth = 240
-                it.backgroundColor = Color.fromARGB(110, 20, 14, 10)
+                if (spec.type == HologramType.SCHEDULE_BOARD) {
+                    it.isDefaultBackground = false
+                    it.backgroundColor = Color.fromARGB(0)
+                    val transform = it.transformation
+                    transform.scale.set(0.9f)
+                    it.transformation = transform
+                } else it.backgroundColor = Color.fromARGB(110, 20, 14, 10)
                 it.viewRange = 0.6f
             }.also { displays[spec.name] = it }
             display.text(text)
@@ -162,7 +170,8 @@ class KothHologramService(
             }
             val key = name.lowercase(Locale.ROOT)
             specs[key] = HologramSpec(key, type, world, entry.getDouble("x"), entry.getDouble("y"), entry.getDouble("z"),
-                entry.getString("arena")?.takeIf(String::isNotBlank), entry.getStringList("lines"))
+                entry.getString("arena")?.takeIf(String::isNotBlank), entry.getStringList("lines"),
+                entry.getDouble("yaw").toFloat().takeIf { type == HologramType.SCHEDULE_BOARD && entry.isSet("yaw") && it.isFinite() })
         }
     }
 
@@ -178,6 +187,7 @@ class KothHologramService(
             spec.arena?.let { yaml.set("$path.arena", it) }
             yaml.set("$path.world", spec.world)
             yaml.set("$path.x", spec.x); yaml.set("$path.y", spec.y); yaml.set("$path.z", spec.z)
+            spec.yaw?.let { yaml.set("$path.yaw", it.toDouble()) }
             if (spec.type == HologramType.CUSTOM) yaml.set("$path.lines", spec.lines)
         }
         return runCatching { file.parentFile?.mkdirs(); yaml.save(file) }
