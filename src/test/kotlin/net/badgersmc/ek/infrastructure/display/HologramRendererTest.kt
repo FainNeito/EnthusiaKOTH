@@ -39,6 +39,14 @@ class HologramRendererTest {
     private fun text(type: HologramType, renderer: HologramRenderer = renderer(), arena: String? = null) =
         renderer.render(HologramSpec("h", type, "world", 0.0, 0.0, 0.0, arena)).map(plain::serialize)
 
+    @Test fun `guild scores never display stored markup or legacy colours`() {
+        val rows = text(requireNotNull(HologramType.parse("schedule-board")), renderer(top = listOf(
+            "<gradient:#aa4410:#2b1306>Okay</gradient>" to 8,
+            "<color:#5F5F5F>|</color><b><gradient:#ffffff:#000000>Vibe</gradient></b>" to 4,
+            "&#FF0000R&ced Nation" to 1)))
+        assertEquals(listOf("#1  Okay  8", "#2  |Vibe  4", "#3  Red Nation  1"), rows.slice(8..10))
+    }
+
     @Test fun `spawn board skips stale slots and shows Winterfell and only three guild wins`() {
         val slot = ScheduledOccurrence("weekly", "koth2", now.plusSeconds(5040), net.badgersmc.ek.domain.TeamMode.GUILD)
         val board = requireNotNull(HologramType.parse("schedule-board"))
