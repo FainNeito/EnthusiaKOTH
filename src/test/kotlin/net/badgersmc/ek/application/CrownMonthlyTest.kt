@@ -7,7 +7,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
-import kotlin.random.Random
 import net.badgersmc.ek.config.ArenaConfig
 import net.badgersmc.ek.config.CrownMonthlyConfig
 import net.badgersmc.ek.config.EnthusiaKothConfig
@@ -119,17 +118,23 @@ class CrownMonthlyTest {
         assertNull(CrownMonthlySettlement.current(emptyList(), custody()))
     }
 
-    @Test fun `the crowd and the rattle are over before the Watcher says his one line`() {
-        val lines = listOf("b:one", "b:two", "b:three")
-        val said = (0 until 100).map { seed ->
-            val (crowd, rattle, line) = WatcherCrowning.plan("a:crowd", "a:rattle", lines, Random(seed))
-            assertEquals(listOf("a:crowd", "a:rattle"), listOf(crowd.clip, rattle.clip))
-            // The crowd lasts five seconds and the rattle under four, one inside the other.
-            assertTrue(line.tick >= crowd.tick + 100 + 20 && rattle.tick > crowd.tick && rattle.tick + 74 < crowd.tick + 100)
-            line.clip
-        }
-        assertEquals(lines.toSet(), said.toSet())
-        assertTrue(WatcherCrowning.plan(null, null, emptyList(), Random(1)).isEmpty())
-        assertEquals(listOf(WatcherCue(WatcherCrowning.CROWD_TICK, "b:one", 1f)), WatcherCrowning.plan(null, null, listOf("b:one"), Random(1)))
+    @Test fun `losing the Crown is noticed once, however it is lost`() {
+        val before = CrownPossession(UUID.randomUUID(), holder, 4)
+        fun now(who: UUID, held: Boolean = false) = CrownCustody(before.copy(holder = who, generation = 5), null, held, false, true)
+        val next = UUID.randomUUID()
+        assertEquals(holder, crownLoser(before, false, now(next)))
+        assertEquals(holder, crownLoser(before, false, now(holder, held = true)))
+        assertNull(crownLoser(before, true, now(next)))
+        assertNull(crownLoser(before, true, now(holder, held = true)))
+        assertNull(crownLoser(before, false, now(holder)))
+        assertNull(crownLoser(null, false, now(next)))
+    }
+
+    @Test fun `the rattle is over before the voices are cut off, and nothing follows them`() {
+        val cues = WatcherCrowning.plan("a:crowd", "a:rattle")
+        assertEquals(listOf("a:crowd", "a:rattle"), cues.map { it.clip })
+        // The voices last five seconds and the rattle under four, one inside the other.
+        assertTrue(cues[1].tick > cues[0].tick && cues[1].tick + 74 < cues[0].tick + 100)
+        assertTrue(WatcherCrowning.plan(null, null).isEmpty())
     }
 }

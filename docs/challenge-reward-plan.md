@@ -30,7 +30,7 @@ The tag/definition names above are proposals, left blank in runtime YAML. Inspec
 
 Each qualifier can earn each released challenge's tag once. The Crown of Sorrow quest and tag are excluded from the initial release; the legacy IDs and draft thresholds are retained only for reference and compatibility. Only one person EVER receives each physical relic. Blank exclusive templates prevent that challenge award/reservation. Populate only after template acceptance. Lifetime identity is the immutable challenge ID, not definition name. Never rename IDs, delete ownership rows or import/restore TEST data to issue another relic. First qualifying transaction reserves ownership; scoring time then UUID orders contributors within a match. Item loss, seasons and reload do not reset ownership.
 
-Helmet draft: netherite; Protection IV, Respiration III, Aqua Affinity, Unbreaking III, Mending. Thorns III awaits balance acceptance. Lore: "One crown. One sovereign." Use a real supported model/texture and inspect Java/Bedrock before saving the held definition. No texture/model ID is invented or installed. See [exclusive-rewards.md](exclusive-rewards.md).
+Helmet: netherite; Protection IV, Respiration III, Aqua Affinity, Unbreaking III, Mending; no Thorns. Its name, lore and exact item are in [exclusive-rewards.md](exclusive-rewards.md).
 
 ## Event budgets and later activation
 

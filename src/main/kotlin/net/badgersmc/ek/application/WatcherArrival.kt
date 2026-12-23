@@ -82,7 +82,7 @@ class WatcherArrival(val crown: Boolean = true, toward: Float = 0f) {
     enum class Part(val parent: Part?, val x: Float, val y: Float, val z: Float, val snapsIn: Float) {
         TORSO(null, 0f, 12f, 0f, 30f), LEG_L(null, 1.9f, 12f, 0f, 10f), LEG_R(null, -1.9f, 12f, 0f, 14f),
         HEAD(TORSO, 0f, 12f, 0f, 56f), ARM_L(TORSO, 5f, 10f, 0f, 42f), ARM_R(TORSO, -5f, 10f, 0f, 46f),
-        EYES(HEAD, 0f, 4f, 4.55f, 56f), CROWN(HEAD, 0f, 0f, 0f, 160f);
+        EYES(HEAD, 0f, 2.5f, 4.55f, 56f), CROWN(HEAD, 0f, 0f, 0f, 160f);
 
         val model = name.lowercase()
         /** Whether this box has his torn pictures too. */

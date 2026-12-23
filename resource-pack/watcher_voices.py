@@ -5,7 +5,9 @@
 recordings.json lists the sound files and where each word is in them; it, the recordings and what this makes are private and
 stay out of this repository. Its shape:
     {"sources": {"a": "narration.wav"}, "lines": {"there_you_are": {"words": [["a", 1.20, 1.95, 1.0, 0.1], ...], ...}},
-     "croaks": [["a", 1.60, 1.80], ...], "whispers": [["a", 4.0, 5.5], ...]}
+     "croaks": [["a", 1.60, 1.80], ...], "whispers": [["a", 4.0, 5.5], ...], "earned": "last_watch.ogg"}
+"earned" is The Last Watch's advancement sound from Enthusia-Pack. It is quiet, and the game cannot play a file louder than
+it is, so a louder copy is made here. It may be left out.
 A word is [source, start, end, how many times slower, silence after it], in seconds, and may end with one of the moods in TONES.
 A line may have a "seed", which settles the moods left open.
 
@@ -31,7 +33,7 @@ def load(path):
 
 def save(x, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '1', '-i', '-', '-map_metadata', '-1', '-c:a', 'libvorbis', '-q:a', '5', path],
+    subprocess.run([FFMPEG, '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', str(x.ndim), '-i', '-', '-map_metadata', '-1', '-c:a', 'libvorbis', '-q:a', '5', path],
                    input=x.astype(np.float32).tobytes(), check=True)
 
 
@@ -201,6 +203,41 @@ def barrage(sources, spans, seconds, rng, count=95):
     return out / (np.sqrt(np.mean(out ** 2)) or 1)
 
 
+def crowd(sources, info, seconds, rng, people=11):
+    """His own lines, spoken, mumbled over each other: each voice in a place of its own around the head and none in step, through
+    closed mouths and at their own pitch. Two channels, which the game plays inside the head as they are."""
+    n = int(seconds * RATE); out = np.zeros((n, 2)); specs = [spec for spec in info['lines'].values()]
+    for i in range(people):
+        side = np.sin(np.pi * ((i * .618) % 1 - .5)) * .95; near = i % 4 == 0
+        close = 1 if near else .4 + .3 * rng.random(); mouth = 1700 + 500 * rng.random() if near else 650 + 450 * rng.random(); at = -.8 * rng.random() * RATE
+        while at < n:
+            said = band(speak(sources, specs[rng.integers(len(specs))]['words'], rng, dies=False), 130, mouth, 2); said *= close / (np.sqrt(np.mean(said ** 2)) or 1)
+            for ear, gain in enumerate((np.sqrt((1 - side) / 2), np.sqrt((1 + side) / 2))):
+                row = np.zeros(n); add(row, said, at + (max(0, side) if ear == 0 else max(0, -side)) * .0006 * RATE); out[:, ear] += row * gain
+            at += len(said) + rng.random() * .2 * RATE
+    # Nobody stands out: whoever gets loud is pulled back among the others.
+    level = np.sqrt(smooth(np.mean(out ** 2, 1), RATE // 8)); out /= (level + .3 * level.mean())[:, None]
+    out *= np.minimum(1, np.arange(n) / RATE / .9)[:, None]; out[-60:] *= np.linspace(1, 0, 60)[:, None]
+    return out / np.sqrt(np.mean(out ** 2))
+
+
+def lost(x, rng, rise=1.8, after=2.0):
+    """The same mumbling rushes in from nothing, is cut off, and something heavy shuts. What is left is the far end of a room."""
+    a, b = int(rise * RATE), int(after * RATE); t = np.arange(b) / RATE; out = np.zeros((a + b, 2)); swell = (np.arange(a) / a) ** 2
+    shut = np.sin(2 * np.pi * (46 * t + 1.1 * (1 - np.exp(-t * 22)))) * np.exp(-t * 5.5) + .35 * norm(band(rng.standard_normal(b), 60, 420)) * np.exp(-t * 16)
+    for ear in range(2):
+        voice = x[RATE:RATE + a, ear] * swell; out[:a, ear] = voice
+        far = room(band(voice[-RATE // 3:], 180, 1100, 2), 2 * after, 150, 1100, np.random.default_rng(30 + ear), 1)[RATE // 3:]; far = far[:b]
+        out[a:a + len(far), ear] += norm(far, 1.5); out[a:, ear] += 2.6 * shut * np.minimum(1, t * 400)
+    out[-RATE // 2:] *= np.linspace(1, 0, RATE // 2)[:, None]
+    return out
+
+
+def ceiling(x, peak=.9):
+    """Loud, with its loudest moments rounded off instead of broken."""
+    knee = .55 * peak; size = np.abs(x); return np.where(size > knee, np.sign(x) * (knee + (peak - knee) * np.tanh((size - knee) / (peak - knee))), x)
+
+
 def held(sources, spots, seconds, rng):
     """A vowel that never takes a breath: one instant of the voice, held until it is no longer a voice."""
     n = 16384; w = np.hanning(n); size = int(seconds * RATE); out = np.zeros(size + n); shapes = []
@@ -307,8 +344,10 @@ def main(recordings, out):
     folder = f'{out}/assets/enthusia_crown'; sounds = {}; croaks = info['croaks']
     made = {name: line(sources, spec, croaks, np.random.default_rng(spec.get('seed', 1129 + i))) for i, (name, spec) in enumerate(info['lines'].items())}
     if info.get('laugh'): made['laugh'] = laugh(sources, info['laugh'], np.random.default_rng(12))
-    # Under the rattle, so quiet it might not be there.
-    made['whispers'] = .021 * barrage(sources, info['whispers'], 5.0, np.random.default_rng(9))
+    # About level with the rattle, for whoever has just put it on; and what whoever has just lost it hears.
+    people = crowd(sources, info, 5.0, np.random.default_rng(9))
+    made['whispers'] = ceiling(.065 * people); made['lost'] = ceiling(.075 * lost(people, np.random.default_rng(10)))
+    if info.get('earned'): made['earned'] = ceiling(3.6 * load(info['earned']))
     # Up close, for whoever has just put it on; and across a field, for everyone, while he stands still.
     made['rattle_close'] = finish(tape(room(croak(sources, croaks, 3.4, np.random.default_rng(3), [15, 24, 19, 31, 22, 13]), .2, 250, 3000, np.random.default_rng(4), .1), np.random.default_rng(5), .5, .02, .02), .1)
     made['rattle_far'] = finish(tape(room(croak(sources, croaks[::-1], 1.5, np.random.default_rng(6), [12, 19, 30, 17]), .9, 180, 2600, np.random.default_rng(7), .38), np.random.default_rng(8), .7, .02, .02), .1)

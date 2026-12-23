@@ -619,8 +619,11 @@ class ServiceModule(private val plugin: EnthusiaKothPlugin) {
 
     init {
         crown?.monthly?.let { monthly ->
-            val ceremony = net.badgersmc.ek.infrastructure.bukkit.CrownCeremony(plugin, advancementProjection::crownEarned)
+            val ceremony = net.badgersmc.ek.infrastructure.bukkit.CrownCeremony(
+                plugin, watcherVoice, advancementProjection::crownEarned,
+            )
             monthly.crowned = ceremony::play
+            monthly.bereft = { ceremony.farewell(it) }
         }
     }
 
