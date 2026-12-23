@@ -498,20 +498,16 @@ crown-arrival:
 
 # Played when the Crown settles on a new wearer, however they got it. Needs the Enthusia resource pack; Java only.
 crown-ceremony:
-  # The Last Watch's advancement sound.
-  earn-sound: "enthusia_last_watch:challenge.last_watch"
-  # A crowd whispering, almost too quiet to hear, and a throat rattling over it, all in the wearer's own head. Then silence,
-  # then one of these lines. Only the wearer hears it.
+  # The Last Watch's advancement sound, louder.
+  earn-sound: "enthusia_crown:voice.earned"
+  # Many of the Watcher's voices mumbling over each other, and a rattling throat, all in the wearer's own head. Then
+  # silence. Only the wearer hears it.
   # Made by resource-pack/watcher_voices.py. Empty turns them off.
   watcher-whispers: "enthusia_crown:voice.whispers"
   watcher-rattle: "enthusia_crown:voice.rattle_close"
-  watcher-voices:
-    - "enthusia_crown:voice.dont_take_it_off"
-    - "enthusia_crown:voice.i_used_to_be_you"
-    - "enthusia_crown:voice.that_isnt_you"
-    - "enthusia_crown:voice.they_cant_find_you_here"
-    - "enthusia_crown:voice.i_remember_you"
-    - "enthusia_crown:voice.this_nightmare_will_never_end"
+  # For whoever has just lost the Crown, and nobody else: the voices rush in and are cut off, and watcher.bereft from the
+  # language file comes up on their screen and in chat. If they were killed for it, once they have respawned.
+  lost-sound: "enthusia_crown:voice.lost"
 
 # During the Crown KOTH, now and then one player at the arena is sent a line nobody else sees, and hears one of
 # these from just behind them. Nobody else hears it.

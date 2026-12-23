@@ -5,6 +5,13 @@ import java.util.UUID
 /** One physical Crown: who holds it and which exact custody generation that is. */
 data class CrownPossession(val instance: UUID, val holder: UUID, val generation: Long)
 
+/**
+ * Whoever has just lost the Crown, or null. [before] is the last wearer seen and [aside] whether it had already been taken off
+ * them, so a removal and the handover after it count once. Nothing seen before, as after a restart, is no loss.
+ */
+fun crownLoser(before: CrownPossession?, aside: Boolean, now: CrownCustody): UUID? =
+    before?.holder?.takeIf { !aside && (now.held || it != now.possession.holder) }
+
 /** What LoreItems reports for the one Crown. */
 data class CrownCustody(
     val possession: CrownPossession,

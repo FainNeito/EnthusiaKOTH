@@ -40,9 +40,22 @@ def model(name, texture, elements):
     save(f'items/watcher/{name}.json', {'model': {'type': 'minecraft:model', 'model': f'enthusia_crown:item/watcher/{name}'}})
 
 
+skin = Image.open(os.path.join(source, 'watcher', 'watcher.png')).convert('RGBA')
+eyes = [(x, y) for y in range(8, 16) for x in range(8, 16) if min(skin.getpixel((x, y))[:3]) > 225 and y > 10]
+
+
+def eyeless(picture):
+    """His painted eyes, covered with the face around them, so the lit ones in front are the only eyes he has."""
+    white = [(x, y) for y in range(12, 14) for x in range(8, 16) if (x, y) in eyes or min(picture.getpixel((x, y))[:3]) > 215]
+    for x, y in white:
+        near = [picture.getpixel((x, row)) for row in range(y + 1, 16) if (x, row) not in white][:2]
+        picture.putpixel((x, y), tuple(sum(c) // len(near) for c in zip(*near)))
+    return picture
+
+
 # Frame 0 is him; 1 to 3 are his torn pictures.
 for n in range(4):
-    save(f'textures/item/watcher/skin_{n}.png', Image.open(os.path.join(source, 'watcher', 'watcher.png' if n == 0 else f'watcher_glitch_{n}.png')).convert('RGBA'))
+    save(f'textures/item/watcher/skin_{n}.png', eyeless(Image.open(os.path.join(source, 'watcher', 'watcher.png' if n == 0 else f'watcher_glitch_{n}.png')).convert('RGBA')))
     for name, (b, skin, layer, grow) in PARTS.items():
         model(f'{name}_{n}', f'skin_{n}', [box(b, skin, 0), box(b, layer, grow)])
 # The Crown as the pack's worn texture has it. Replace crown_layer.png when that design changes.
@@ -50,14 +63,13 @@ save('textures/item/watcher/crown.png', Image.open(os.path.join(os.path.dirname(
 model('crown', 'crown', [box((-4, 0, -4, 4, 8, 4), (0, 0), 1.0, 64, 32)])
 
 # The white of his eyes, lit, just proud of his face and hair.
-skin = Image.open(os.path.join(source, 'watcher', 'watcher.png')).convert('RGBA')
-eyes = [(x, y) for y in range(8, 16) for x in range(8, 16) if min(skin.getpixel((x, y))[:3]) > 225]
 print('eyes at', eyes)
 lit = Image.new('RGBA', (16, 16), (255, 255, 250, 255)); save('textures/item/watcher/eyes.png', lit)
+# Their joint is halfway up them (EYES in WatcherArrival.kt), so they open and narrow where they are.
 elements = []
 for x, y in eyes:
     left = 4 - (x - 8); top = 8 - (y - 8)
-    e = box((left - 1, top - 1 - 4, 0, left, top - 4, .12), (0, 0), 0, 16, 16)
+    e = box((left - 1, top - 3.5, 0, left, top - 2.5, .12), (0, 0), 0, 16, 16)
     e['faces'] = {k: {'uv': [0, 0, 16, 16], 'texture': '#0'} for k in e['faces']}; e['light_emission'] = 15; e['shade'] = False
     elements.append(e)
 model('eyes', 'eyes', elements)

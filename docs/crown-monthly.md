@@ -40,8 +40,12 @@ lists anything above that is missing.
 - A winner who leaves with the Crown on, before it is confirmed, keeps it: LoreItems confirms it from their save. This needs
   `crown-reclamation-offline-enabled`.
 - An event nobody plays, or one cut off by a server stop, has no winner. To play it again, set a new day and time and reload.
-- The earn sound goes to the new wearer and moves with them. A crowd then whispers inside the wearer's own head,
-  almost too quiet to hear, with a throat rattling over it. It stops, and the Watcher says one line, however the Crown was won. Nobody else hears any of it. The sounds need the Enthusia resource pack and are not heard on Bedrock.
+- The earn sound goes to the new wearer and moves with them. Many of the Watcher's voices then mumble over
+  each other inside the wearer's own head, with a rattling throat. All of it stops at once. Nobody else hears any of it. The
+  sounds need the Enthusia resource pack and are not heard on Bedrock.
+- Whoever loses the Crown, in an event or by being killed, hears those voices rush in and be cut off, and reads "You lost the
+  Crown" on their screen and in chat (`watcher.bereft`). Bedrock players get the words. Someone who was killed gets this after
+  respawning.
 
 ## The arena and the Watcher's arrival
 

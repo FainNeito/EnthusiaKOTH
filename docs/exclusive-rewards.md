@@ -21,12 +21,20 @@ staff inspection, not automatic punishment or a promise that collusion is imposs
 
 ## Helmet template
 
-Use a real netherite helmet with Protection IV, Respiration III, Aqua Affinity,
-Unbreaking III and Mending (Thorns III is a TEST balance choice). A special visual
-requires the supported resource-pack/Nexo item model plus Java/Bedrock client
-acceptance. This change does not invent a texture, fake an installed model, or
-change the item's armour material. Suggested lore: "One crown. One sovereign."
-Save the fully prepared held template through LoreItems, preserving its metadata.
+The Crown is a netherite helmet with Protection IV, Respiration III, Aqua Affinity, Unbreaking III and Mending, and no
+Thorns. LoreItems never lets its items lose durability, so it cannot break. Its name trembles in the Watcher's red, and so
+does the last line of its lore; that needs `resource-pack/crown-text`, and other clients see the same words in colour,
+standing still. The look needs `enthusia:crown_of_sorrow` from the server pack.
+
+Hold exactly this item for `/loreitems create`, preserving its metadata. The command is too long for chat, so run it from the
+server console with your name in place of `<player>`:
+
+```
+item replace entity <player> weapon.mainhand with minecraft:netherite_helmet[item_model="enthusia:crown_of_sorrow",equippable={slot:"head",asset_id:"enthusia:crown_of_sorrow"},custom_name={"text":"Crown of Sorrow","color":"#C4382C","italic":false,"shadow_color":-14415353},lore=[{"text":"It was already warm when you put it on.","color":"#D0C6A4","italic":false},{"text":"Everyone who wore it is still in there.","color":"#D0C6A4","italic":false},{"text":"","color":"#D0C6A4","italic":false},{"text":"It does not come off.","color":"#DCD3B3","italic":false,"shadow_color":-14415353}],enchantments={protection:4,respiration:3,aqua_affinity:1,unbreaking:3,mending:1}]
+```
+
+To change a Crown that is already worn, hold the new item, open `/loreitems browse`, choose the Crown, then "Replace from
+held item" and "Confirm revision". The worn Crown changes in place and keeps its wearer.
 
 ## Safe activation sequence
 

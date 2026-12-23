@@ -583,6 +583,16 @@ watcher:
     they don't know what they have done
     be glad it wasn't you
     don't look at them for too long
+  # To whoever has just lost the Crown, and nobody else.
+  bereft:
+    title: "You lost the Crown"
+    under: |-
+      it was never yours
+      it only rested there
+      he took it back
+      you can still feel it
+      it fits them better
+    chat: "<eye><bone>You lost the <ochre>Crown of Sorrow</ochre>.</bone>"
   # While the match runs, one of these goes to one player at the arena, and nobody else.
   whispers: |-
     <shiver>You don't know what you are doing.</shiver>

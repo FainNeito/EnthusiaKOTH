@@ -68,6 +68,8 @@ internal class CrownMonthlyRuntime(
     @Volatile var wearers: Set<UUID> = store.wearers(); private set
     /** Set once the ceremony exists; called on the main thread for each newly confirmed wearer who is online. */
     var crowned: (Player) -> Unit = {}
+    /** The same for whoever has just lost it, if they are online. */
+    var bereft: (Player) -> Unit = {}
     private val task = plugin.server.scheduler.runTaskTimer(plugin, Runnable { tick() }, 60L, 20L)
 
     private fun report(error: Throwable) = plugin.logger.log(Level.WARNING, "The monthly Crown needs review", error).let { }
@@ -197,7 +199,9 @@ internal class CrownMonthlyRuntime(
         try {
             custody({ custody -> work({ watching.set(false) }) {
                 custodyText = custody?.let { describe(it) } ?: "no equipped Crown"
+                val loser = custody?.let { crownLoser(lastSeen, setAside, it) }
                 setAside = custody?.held == true
+                if (loser != null) main { plugin.server.getPlayer(loser)?.let(bereft) }
                 if (custody == null) {
                     lastSeen = null
                     // One empty answer may be a provider that is still starting.
