@@ -26,11 +26,13 @@ Thorns. LoreItems never lets its items lose durability, so it cannot break. Its 
 does the last line of its lore; that needs `resource-pack/crown-text`, and other clients see the same words in colour,
 standing still. The look needs `enthusia:crown_of_sorrow` from the server pack.
 
+The `enthusiasignature:locked` marker in the command stops EnthusiaSignature from signing or tracking the Crown. Keep it.
+
 Hold exactly this item for `/loreitems create`, preserving its metadata. The command is too long for chat, so run it from the
 server console with your name in place of `<player>`:
 
 ```
-item replace entity <player> weapon.mainhand with minecraft:netherite_helmet[item_model="enthusia:crown_of_sorrow",equippable={slot:"head",asset_id:"enthusia:crown_of_sorrow"},custom_name={"text":"Crown of Sorrow","color":"#C4382C","italic":false,"shadow_color":-14415353},lore=[{"text":"It was already warm when you put it on.","color":"#D0C6A4","italic":false},{"text":"Everyone who wore it is still in there.","color":"#D0C6A4","italic":false},{"text":"","color":"#D0C6A4","italic":false},{"text":"It does not come off.","color":"#DCD3B3","italic":false,"shadow_color":-14415353}],enchantments={protection:4,respiration:3,aqua_affinity:1,unbreaking:3,mending:1}]
+item replace entity <player> weapon.mainhand with minecraft:netherite_helmet[item_model="enthusia:crown_of_sorrow",custom_data={PublicBukkitValues:{"enthusiasignature:locked":1b}},equippable={slot:"head",asset_id:"enthusia:crown_of_sorrow"},custom_name={"text":"Crown of Sorrow","color":"#C4382C","italic":false,"shadow_color":-14415353},lore=[{"text":"It was already warm when you put it on.","color":"#D0C6A4","italic":false},{"text":"Everyone who wore it is still in there.","color":"#D0C6A4","italic":false},{"text":"","color":"#D0C6A4","italic":false},{"text":"It does not come off.","color":"#DCD3B3","italic":false,"shadow_color":-14415353}],enchantments={protection:4,respiration:3,aqua_affinity:1,unbreaking:3,mending:1}]
 ```
 
 To change a Crown that is already worn, hold the new item, open `/loreitems browse`, choose the Crown, then "Replace from
