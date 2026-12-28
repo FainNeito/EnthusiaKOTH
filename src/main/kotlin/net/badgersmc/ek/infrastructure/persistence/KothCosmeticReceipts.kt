@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.persistence
 
 import net.badgersmc.ek.application.CosmeticTrack
+import net.badgersmc.ek.application.CrownCosmetics
 import java.util.UUID
 import javax.sql.DataSource
 
@@ -25,8 +26,9 @@ internal class KothCosmeticReceipts(private val source: DataSource) {
     @Synchronized fun hasHistory(revision: Long): Boolean {
         refresh(revision)
         return any ?: source.connection.use { c ->
-            c.prepareStatement("SELECT 1 FROM koth_claims WHERE kind=? LIMIT 1").use { query ->
+            c.prepareStatement("SELECT 1 FROM koth_claims WHERE kind=? AND value<>? LIMIT 1").use { query ->
                 query.setString(1, CosmeticTrack.CLAIM_KIND)
+                query.setString(2, CrownCosmetics.TAG)
                 query.executeQuery().use { it.next() }
             }
         }.also { any = it }

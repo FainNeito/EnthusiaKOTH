@@ -4,6 +4,8 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
+import net.badgersmc.ek.application.ProgressionClaim
+import net.badgersmc.ek.application.CrownCosmetics
 import net.badgersmc.ek.application.CrownMonthlyAward
 import net.badgersmc.ek.application.CrownPossession
 import net.badgersmc.ek.domain.CrownEventPurpose
@@ -104,6 +106,15 @@ class CrownMonthlyPersistenceTest {
         store.observe(CrownPossession(crown, player, 3), at.plusSeconds(5))
         store.observe(CrownPossession(crown, UUID.randomUUID(), 4), at.plusSeconds(8))
         assertTrue(store.hasWorn(award))
+    }
+
+    @Test fun `only the Crown's own claim unlocks its title and messages`() {
+        fun claim(id: String, value: String = CrownCosmetics.TAG, kind: String = "KOTH_TAG") =
+            ProgressionClaim(id, player, kind, value, 1, "PENDING", "")
+        assertTrue(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player))))
+        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(UUID.randomUUID()))))
+        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player), "koth_veteran")))
+        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player), kind = "TAG")))
     }
 
     @Test fun `shipped settings are off and a mistake turns the event off with a reason`() {

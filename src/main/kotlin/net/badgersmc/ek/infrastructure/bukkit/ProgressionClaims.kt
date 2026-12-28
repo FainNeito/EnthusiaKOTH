@@ -1,6 +1,7 @@
 package net.badgersmc.ek.infrastructure.bukkit
 
 import net.badgersmc.ek.application.CosmeticTrack
+import net.badgersmc.ek.application.CrownCosmetics
 import net.badgersmc.ek.application.SummitRewards
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
@@ -102,7 +103,8 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     private fun queueTag(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull() ?: return "Tags unavailable; claim retained."
         if (c.kind == CosmeticTrack.CLAIM_KIND &&
-            (!SummitRewards.validTag(c) && CosmeticTrack.describes(c) == null || !completeBundle(service,c.value))) {
+            (!SummitRewards.validTag(c) && CosmeticTrack.describes(c) == null && !CrownCosmetics.describes(c) ||
+                !completeBundle(service,c.value))) {
             return "KOTH collection unavailable; claim retained."
         }
         if (!store.transition(c.id,c.player,"PENDING","SENDING")) return "Claim already reserved."
