@@ -276,12 +276,13 @@ class CrownQuestCreditTest {
             s.executeQuery("SELECT COUNT(*) FROM koth_crown_first_award").use { r -> assertTrue(r.next()); assertEquals(1, r.getInt(1)) }
         } }
     }
-    @Test fun `a verified monthly winner gets one cosmetic claim, however often they win`() {
+    @Test fun `a verified monthly winner unlocks one more cosmetic tier per win, up to three`() {
         val ds = source()
         setup(ds)
         val events = SqlCrownEventStore(ds).also { it.init() }
         val monthly = SqlCrownMonthly(ds).also { it.init() }
-        listOf("crown-monthly:2026-11:1", "crown-monthly:2026-12:2").forEach { id ->
+        (1..4).forEach { win ->
+            val id = "crown-monthly:2026-$win:$win"
             val m = match()
             seed(ds, m)
             events.plan(CrownOccurrence(id, "hill", now, CrownEventPurpose.MONTHLY_CROWN, "monthly-1"))
@@ -290,10 +291,10 @@ class CrownQuestCreditTest {
             assertTrue(events.finish(id, m.eventId, false))
             monthly.collectWins()
             monthly.collectWins()
+            val claims = SqlProgressionStore(ds) { policy }.playerClaims(player)
+            assertEquals((1..minOf(win, 3)).toList(), claims.map { net.badgersmc.ek.application.CrownCosmetics.describes(it)!!.wins }.sorted())
+            assertTrue(claims.all { it.status == "PENDING" })
         }
-        val claim = SqlProgressionStore(ds) { policy }.playerClaims(player).single()
-        assertTrue(net.badgersmc.ek.application.CrownCosmetics.describes(claim))
-        assertEquals("PENDING", claim.status)
     }
 
     @Test fun `eligible credit is durable idempotent and cannot be revised`() {

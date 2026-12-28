@@ -495,7 +495,7 @@ crown:
   monthly-unclaimed: "<eye><ochre><player></ochre> <bone>won the Crown KOTH but is not here. The Crown of Sorrow waits for them until the next one starts. <shiver>So does he.</shiver>"
   monthly-expired: "<eye><ochre><player></ochre> <bone>never came back for the Crown of Sorrow. It goes to whoever wins it now. <shiver>They think that means they got away.</shiver>"
   monthly-prompt: "<eye><bone>This is the Crown KOTH. If you win, the Crown of Sorrow replaces the helmet you are wearing and <blood>that helmet is destroyed</blood>. You can't score until you accept: <command> <shiver>He will know if you do.</shiver>"
-  monthly-accepted: "<eye><wound>Good.</wound> <bone>You accepted, and can now score at <ochre><arena></ochre>. Wear a helmet you can lose. Win, and you keep a Crown tag and messages: <ochre>/koth claims</ochre>."
+  monthly-accepted: "<eye><wound>Good.</wound> <bone>You accepted, and can now score at <ochre><arena></ochre>. Wear a helmet you can lose. Each win can unlock Crown cosmetics for good: <ochre>/koth claims</ochre>."
   monthly-closed: "<eye><ash>There is no Crown KOTH to accept right now."
   monthly-schedule: "<ochre>Crown of Sorrow KOTH <ash>• <bone><arena> • <when>"
   monthly-usage: "<eye><bone>Accept the Crown KOTH's terms with <ochre>/ekoth crown accept</ochre>. If you win, the Crown replaces and destroys the helmet you are wearing."

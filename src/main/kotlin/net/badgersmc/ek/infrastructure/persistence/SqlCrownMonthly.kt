@@ -93,12 +93,18 @@ class SqlCrownMonthly(private val source: DataSource) {
     }
 
     /** Saved with the win itself, so a restart cannot lose it. It waits in /koth claims even if the Crown is never collected. */
-    private fun claimCosmetics(c: Connection, winner: UUID) =
-        c.prepareStatement("INSERT OR IGNORE INTO koth_claims VALUES(?,?,?,?,1,'PENDING','')").use { s ->
-            s.setString(1, CrownCosmetics.claimId(winner)); s.setString(2, winner.toString())
-            s.setString(3, CosmeticTrack.CLAIM_KIND); s.setString(4, CrownCosmetics.TAG)
-            s.executeUpdate()
+    private fun claimCosmetics(c: Connection, winner: UUID) {
+        val wins = c.prepareStatement("SELECT COUNT(*) FROM koth_crown_monthly_awards WHERE winner=?").use { s ->
+            s.setString(1, winner.toString()); s.executeQuery().use { r -> r.next(); r.getInt(1) }
         }
+        c.prepareStatement("INSERT OR IGNORE INTO koth_claims VALUES(?,?,?,?,1,'PENDING','')").use { s ->
+            for (tier in CrownCosmetics.TIERS.filter { it.wins <= wins }) {
+                s.setString(1, CrownCosmetics.claimId(winner, tier)); s.setString(2, winner.toString())
+                s.setString(3, CosmeticTrack.CLAIM_KIND); s.setString(4, tier.tag)
+                s.executeUpdate()
+            }
+        }
+    }
 
     /** Completed Crown matches that still have no verified winner, with why, for staff. */
     fun unresolved(): List<Pair<String, String>> = source.connection.use { c -> c.createStatement().use { s ->

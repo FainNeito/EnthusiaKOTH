@@ -30,9 +30,9 @@ lists anything above that is missing.
 
 ## Rules
 
-- Each winner also earns the `koth_crown_of_sorrow` title with its kill, join and leave messages, once per player, and
-  keeps them after losing the Crown. They claim it with `/koth claims`. This needs an EnthusiaTags build that has it, with
-  `koth-collection.enabled: true`; until then the claim waits.
+- Winners also earn cosmetics by their number of monthly wins, kept for good and redeemed with `/koth claims`: one win
+  gives the Crown of Sorrow title, two give the Still Warm title with a join and leave message, three give the Given to
+  the Crown title with a kill message. This needs an EnthusiaTags build that has them and `koth-collection.enabled: true`.
 - The event is announced 72, 24 and 1 hours ahead.
 - Players accept losing their worn helmet once per event, before or during it. Until then they neither score nor contest.
 - The Crown moves only after the match is verified. A held match waits for `/ekoth reviewmatch`; a rejected one moves nothing.

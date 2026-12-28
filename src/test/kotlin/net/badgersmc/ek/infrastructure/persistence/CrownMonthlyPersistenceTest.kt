@@ -108,13 +108,15 @@ class CrownMonthlyPersistenceTest {
         assertTrue(store.hasWorn(award))
     }
 
-    @Test fun `only the Crown's own claim unlocks its title and messages`() {
-        fun claim(id: String, value: String = CrownCosmetics.TAG, kind: String = "KOTH_TAG") =
-            ProgressionClaim(id, player, kind, value, 1, "PENDING", "")
-        assertTrue(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player))))
-        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(UUID.randomUUID()))))
-        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player), "koth_veteran")))
-        assertFalse(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player), kind = "TAG")))
+    @Test fun `only the Crown's own claims unlock its titles and messages`() {
+        CrownCosmetics.TIERS.forEach { tier ->
+            fun claim(id: String, value: String = tier.tag, kind: String = "KOTH_TAG") =
+                ProgressionClaim(id, player, kind, value, 1, "PENDING", "")
+            assertEquals(tier, CrownCosmetics.describes(claim(CrownCosmetics.claimId(player, tier))))
+            assertNull(CrownCosmetics.describes(claim(CrownCosmetics.claimId(UUID.randomUUID(), tier))))
+            assertNull(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player, tier), "koth_veteran")))
+            assertNull(CrownCosmetics.describes(claim(CrownCosmetics.claimId(player, tier), kind = "TAG")))
+        }
     }
 
     @Test fun `shipped settings are off and a mistake turns the event off with a reason`() {

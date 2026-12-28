@@ -261,8 +261,8 @@ class ProgressionController(
                 val prizes=if(c.kind==SummitRewards.KIND) SummitRewards.contents(c.value) else emptyList()
                 add(MenuEntry(claimIcon(c.kind),Component.text(claimKind(c.kind),if(pending) MenuStyle.GOLD else MenuStyle.CREAM),listOfNotNull(
                     if(c.kind=="MONEY") line("Amount",java.math.BigDecimal.valueOf(c.amount,2).toPlainString()) else if(prizes.isNotEmpty()) line("Reward",if(c.value.startsWith("roll_")) "Victory roll" else MenuStyle.label(c.value))
-                    else line("Reward",bundle?.title ?: if(CrownCosmetics.describes(c)) CrownCosmetics.TITLE else MenuStyle.label(c.value)),
-                    if(CrownCosmetics.describes(c)) text("Kill, join and leave messages") else null,
+                    else line("Reward",bundle?.title ?: CrownCosmetics.describes(c)?.title ?: MenuStyle.label(c.value)),
+                    CrownCosmetics.describes(c)?.let { text(it.unlocks) },
                     *prizes.map { text(it.label) }.toTypedArray(),
                     bundle?.let { text("Source: /koth challenges") },
                     bundle?.let { line("Kill animation", it.finisher) },

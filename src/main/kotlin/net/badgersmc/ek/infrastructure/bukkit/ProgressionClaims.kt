@@ -103,7 +103,7 @@ class ProgressionClaims(private val plugin: JavaPlugin, private val store: SqlPr
     private fun queueTag(c: ProgressionClaim): String {
         val service = runCatching { Bukkit.getServicesManager().load(TagService::class.java) }.getOrNull() ?: return "Tags unavailable; claim retained."
         if (c.kind == CosmeticTrack.CLAIM_KIND &&
-            (!SummitRewards.validTag(c) && CosmeticTrack.describes(c) == null && !CrownCosmetics.describes(c) ||
+            (!SummitRewards.validTag(c) && CosmeticTrack.describes(c) == null && CrownCosmetics.describes(c) == null ||
                 !completeBundle(service,c.value))) {
             return "KOTH collection unavailable; claim retained."
         }
