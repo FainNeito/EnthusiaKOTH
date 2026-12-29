@@ -13,6 +13,19 @@ import org.bukkit.event.block.BlockBreakEvent
 import org.junit.jupiter.api.Test
 
 class RegionProtectionListenerTest {
+    @Test fun onlyManagedPlacementPassesAndNeverUncancels() {
+        val protection = mockk<RegionProtectionService>()
+        every { protection.isProtected(any()) } returns true
+        val lang = mockk<LangService>()
+        every { lang.msg(any(), *anyVararg()) } returns Component.empty()
+        val event = mockk<org.bukkit.event.block.BlockPlaceEvent>(relaxed = true)
+        every { event.player.hasPermission(any<String>()) } returns false
+        RegionProtectionListener(protection, lang) { true }.onPlace(event)
+        verify(exactly = 0) { event.isCancelled = any() }
+        RegionProtectionListener(protection, lang).onPlace(event)
+        verify(exactly = 1) { event.isCancelled = true }
+    }
+
     @Test
     fun `declared bypass permits direct player maintenance`() {
         val protection = mockk<RegionProtectionService>(relaxed = true)

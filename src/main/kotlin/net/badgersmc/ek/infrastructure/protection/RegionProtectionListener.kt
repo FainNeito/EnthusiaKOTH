@@ -41,6 +41,7 @@ import org.bukkit.event.vehicle.VehicleDestroyEvent
 class RegionProtectionListener(
     private val protection: RegionProtectionService,
     private val lang: net.badgersmc.nexus.i18n.LangService,
+    private val temporaryPlacement: (BlockPlaceEvent) -> Boolean = net.badgersmc.ek.DailyKits::temporaryPlacement,
 ) : Listener {
 
     private val protectedMsg by lazy { lang.msg("protection.protected") }
@@ -57,7 +58,7 @@ class RegionProtectionListener(
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     fun onPlace(event: BlockPlaceEvent) {
         if (mayBypass(event.player)) return
-        if (protection.isProtected(event.blockPlaced.location)) {
+        if (protection.isProtected(event.blockPlaced.location) && !temporaryPlacement(event)) {
             event.isCancelled = true
             event.player.sendActionBar(protectedMsg)
         }

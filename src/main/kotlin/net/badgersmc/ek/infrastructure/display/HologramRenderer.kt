@@ -102,7 +102,7 @@ class HologramRenderer(
             }
             val mode = blitz?.let(blitzLabel) ?: next.teamMode.name.lowercase(Locale.ROOT).replaceFirstChar(Char::uppercase)
             add(Component.text(kind, NamedTextColor.LIGHT_PURPLE).append(Component.text(" • ", MenuStyle.CREAM))
-                .append(Component.text(mode, NamedTextColor.AQUA)))
+                .append(Component.text(mode + net.badgersmc.ek.DailyKits.suffix(next.instant, zone()), NamedTextColor.AQUA)))
             val local = next.instant.atZone(zone())
             val today = now.atZone(local.zone).toLocalDate()
             val day = when (local.toLocalDate()) {
@@ -133,7 +133,7 @@ class HologramRenderer(
         if (next.isEmpty()) return listOf(title("Upcoming KOTH"), muted("Nothing scheduled"))
         return listOf(title("Upcoming KOTH")) + next.map { occurrence ->
             val round = BlitzRound.parse(occurrence.id)
-            arenaName(occurrence.arenaId).append(Component.text("  ${when_(occurrence.instant)}", MenuStyle.CREAM))
+            arenaName(occurrence.arenaId).append(Component.text("  ${when_(occurrence.instant)}${net.badgersmc.ek.DailyKits.suffix(occurrence.instant, zone())}", MenuStyle.CREAM))
                 .let { if (round != null) it.append(muted("  Blitz ${round.round}/${round.rounds}")) else it }
         }
     }

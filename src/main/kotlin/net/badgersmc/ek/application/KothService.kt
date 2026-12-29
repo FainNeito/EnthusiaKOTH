@@ -363,6 +363,13 @@ class KothService(
     var activeEvent: KothEvent?
         get() = synchronized(this) { events.values.firstOrNull() }
         private set(value) { if (value != null) events[value.id] = value }
+    @Synchronized internal fun dailyKitAt(location: org.bukkit.Location): String? {
+        if (events.isEmpty()) return null
+        val now = clock.instant()
+        val zone = cfgLoader().schedule.zone
+        return events.values.firstNotNullOfOrNull { net.badgersmc.ek.DailyKits.at(it, location, now, zone) }
+    }
+
     @Synchronized fun allEvents(): List<KothEvent> = events.values.toList()
     fun eventForArena(id: String): KothEvent? = allEvents().firstOrNull { it.arena.id == id }
 
