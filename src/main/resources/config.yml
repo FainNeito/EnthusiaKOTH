@@ -43,6 +43,8 @@ reward-protection:
 # MaceGuard enforces the current rotation inside its configured warzone regions.
 # KOTH adds no competing item/cooldown policy when this is true.
 combat:
+  # MaceGuard applies the daily kit only inside live public arenas.
+  daily-kits: true
   follow-warzone-rotation: true
 
 # Limits are opt-in. Teams are accounts/guilds, not verified unique humans.
