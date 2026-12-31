@@ -1,8 +1,11 @@
 package net.badgersmc.ek.infrastructure.persistence
 
+import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
+import net.badgersmc.ek.application.CosmeticTrack
+import net.badgersmc.ek.application.CrownCosmetics
 import net.badgersmc.ek.application.CrownMonthlyAward
 import net.badgersmc.ek.application.CrownPossession
 
@@ -79,13 +82,27 @@ class SqlCrownMonthly(private val source: DataSource) {
                     SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM koth_crown_final_consent WHERE occurrence_id=? AND policy_revision=? AND player=?)""").use { s ->
                     s.setString(1, id); s.setString(2, seen.eventId.toString()); s.setString(3, seen.winnerId.toString())
                     s.setLong(4, at.toEpochMilli()); s.setString(5, id); s.setString(6, revision); s.setString(7, seen.winnerId.toString())
-                    s.executeUpdate()
+                    if (s.executeUpdate() == 1) claimCosmetics(c, seen.winnerId)
                 }
             }
             c.commit()
         } catch (failure: Exception) {
             runCatching { c.rollback() }
             throw failure
+        }
+    }
+
+    /** Saved with the win itself, so a restart cannot lose it. It waits in /koth claims even if the Crown is never collected. */
+    private fun claimCosmetics(c: Connection, winner: UUID) {
+        val wins = c.prepareStatement("SELECT COUNT(*) FROM koth_crown_monthly_awards WHERE winner=?").use { s ->
+            s.setString(1, winner.toString()); s.executeQuery().use { r -> r.next(); r.getInt(1) }
+        }
+        c.prepareStatement("INSERT OR IGNORE INTO koth_claims VALUES(?,?,?,?,1,'PENDING','')").use { s ->
+            for (tier in CrownCosmetics.TIERS.filter { it.wins <= wins }) {
+                s.setString(1, CrownCosmetics.claimId(winner, tier)); s.setString(2, winner.toString())
+                s.setString(3, CosmeticTrack.CLAIM_KIND); s.setString(4, tier.tag)
+                s.executeUpdate()
+            }
         }
     }
 
