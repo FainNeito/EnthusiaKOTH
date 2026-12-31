@@ -41,7 +41,7 @@ import org.bukkit.event.vehicle.VehicleDestroyEvent
 class RegionProtectionListener(
     private val protection: RegionProtectionService,
     private val lang: net.badgersmc.nexus.i18n.LangService,
-    private val temporaryPlacement: (BlockPlaceEvent) -> Boolean = net.badgersmc.ek.DailyKits::temporaryPlacement,
+    private val temporaryPlacement: (BlockPlaceEvent) -> Boolean = net.badgersmc.ek.WarzoneKits::temporaryPlacement,
 ) : Listener {
 
     private val protectedMsg by lazy { lang.msg("protection.protected") }

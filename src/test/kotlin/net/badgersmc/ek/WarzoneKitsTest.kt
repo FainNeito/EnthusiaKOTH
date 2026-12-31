@@ -9,8 +9,8 @@ import java.util.UUID
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
-class DailyKitsTest {
-    @Test fun onlyDuringLivePublicArenaAndPinnedAcrossMidnight() {
+class WarzoneKitsTest {
+    @Test fun onlyReportsLivePublicArenaAcrossMidnight() {
         val world = mockk<World>()
         every { world.name } returns "world"
         fun loc(x: Double) = Location(world, x, 50.0, 0.0)
@@ -21,8 +21,8 @@ class DailyKitsTest {
         val event = KothEvent(UUID.randomUUID(), arena, start, start.plusSeconds(900), EventState.ACTIVE,
             liveAt = start.plusSeconds(10))
         fun kit(e: KothEvent = event, x: Double = 5.0, seconds: Long = 180) =
-            DailyKits.at(e, loc(x), start.plusSeconds(seconds), ZoneId.of("America/New_York"))
-        assertEquals("smp", kit())
+            WarzoneKits.at(e, loc(x), start.plusSeconds(seconds))
+        assertEquals("a", kit())
         assertNull(kit(x = 10.0))
         assertNull(kit(seconds = 9))
         assertNull(kit(seconds = 900))
@@ -30,12 +30,11 @@ class DailyKitsTest {
         assertNull(kit(event.copy(state = EventState.CANCELLED)))
     }
 
-    @Test fun weeklyPlanAndSundayAreStable() {
-        val monday = LocalDate.of(2026, 12, 28)
-        val kits = listOf("smp", "spear-mace", "mace", "cart", "smp", "spear-mace")
-        kits.forEachIndexed { i, kit -> assertEquals(kit, DailyKits.id(monday.plusDays(i.toLong()))) }
-        val sundays = (0L..51L).map { monday.plusDays(6).plusWeeks(it) }
-        assertEquals(kits.toSet(), sundays.map(DailyKits::id).toSet())
-        sundays.forEach { assertEquals(DailyKits.id(it), DailyKits.id(LocalDate.parse(it.toString()))) }
+    @Test fun noIndependentScheduleWhenWarzoneUnavailable() {
+        assertEquals("", WarzoneKits.suffix(Instant.parse("2026-12-28T20:00:00Z")))
+        assertEquals("", WarzoneKits.label(null))
+        assertEquals(" • SMP", WarzoneKits.label("smp"))
+        assertEquals(" • Spear & Mace", WarzoneKits.label("spear-mace"))
+        assertEquals(" • Cart", WarzoneKits.label("cart"))
     }
 }

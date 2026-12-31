@@ -1,5 +1,5 @@
 name: EnthusiaKOTH
-version: '0.3.1'
+version: '0.3.2'
 main: net.badgersmc.ek.EnthusiaKothPlugin
 api-version: '1.21'
 authors: [BadgersMC]
