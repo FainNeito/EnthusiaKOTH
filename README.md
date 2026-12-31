@@ -325,3 +325,9 @@ adds no competing item policy in that setting. Place arenas within MaceGuard's
 configured region coverage and verify that its module is active on TEST. Setting
 false restores KOTH's retained per-family rule values. This does not expand
 MaceGuard's region scope or deploy/configure it automatically.
+
+## Shared Warzone rotation
+
+Use MaceGuard 6.1.10 with `combat.follow-warzone-rotation: true`. The old `combat.daily-kits` option is ignored. Set the interval in MaceGuard's `warzone.yml` under `rotation.schedule.cadence` (every 3 DAYS by default). Keep arenas inside the configured Warzone region.
+
+Normal and Blitz events follow the active Warzone rules, including staff overrides. Event times, modes and round counts are unchanged. Schedule entries and holograms omit the kit when Warzone cannot predict a named kit. Without the integration, KOTH does not grant temporary placement or invent a replacement kit.

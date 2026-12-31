@@ -62,7 +62,7 @@ class EnthusiaKothPlugin : JavaPlugin() {
             server.pluginManager.disablePlugin(this)
             return
         }
-        DailyKits.connect(this)
+        WarzoneKits.connect(this)
         server.scheduler.runTaskTimer(this, services::refreshRewardReadiness, 1L, 20L)
         server.scheduler.runTaskTimer(this, services.kothService::tick, 20L, 20L)
         server.scheduler.runTaskTimer(this, services.scheduleService::tick, 20L, 20L)
